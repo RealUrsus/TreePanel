@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="26" fill="#2e3440"/>
+  <!-- branches -->
+  <path d="M30 50 V92 M30 74 H50 M30 92 H50" fill="none" stroke="#81a1c1" stroke-width="6" stroke-linecap="round"/>
+  <!-- root folder -->
+  <path d="M16 30 a5 5 0 0 1 5-5 h17 l6 7 h45 a5 5 0 0 1 5 5 v13 a5 5 0 0 1-5 5 h-68 a5 5 0 0 1-5-5z" fill="#88c0d0"/>
+  <!-- child folder -->
+  <path d="M54 68 a4 4 0 0 1 4-4 h12 l5 6 h31 a4 4 0 0 1 4 4 v6 a4 4 0 0 1-4 4 h-48 a4 4 0 0 1-4-4z" fill="#88c0d0" opacity=".75"/>
+  <!-- child note -->
+  <rect x="54" y="84" width="56" height="16" rx="5" fill="#d8dee9"/>
+  <rect x="61" y="90" width="30" height="4" rx="2" fill="#2e3440" opacity=".55"/>
+</svg>

@@ -1,0 +1,40 @@
+{
+	"manifest_version": 1,
+	"id": "io.github.realursus.tree-panel",
+	"app_min_version": "3.0",
+	"version": "1.0.0",
+	"name": "Tree Panel",
+	"description": "Notebooks and notes in one collapsible tree that replaces both Joplin's sidebar and note list, so your notes get more room.",
+	"author": "Real.Ursus",
+	"homepage_url": "https://github.com/RealUrsus/TreePanel",
+	"repository_url": "https://github.com/RealUrsus/TreePanel",
+	"keywords": [
+		"tree",
+		"sidebar",
+		"panel",
+		"notebooks",
+		"folders",
+		"notes",
+		"explorer",
+		"file tree",
+		"navigation"
+	],
+	"categories": [
+		"appearance",
+		"productivity",
+		"search"
+	],
+	"screenshots": [],
+	"icons": {
+		"16": "icons/16.png",
+		"32": "icons/32.png",
+		"48": "icons/48.png",
+		"128": "icons/128.png"
+	},
+	"promo_tile": {},
+	"platforms": [
+		"desktop"
+	],
+	"_publish_hash": "sha256:3c15d67f69c28c422c348d4af06fdf1ce28037abf51215b495dbffc7512d7ff0",
+	"_publish_commit": ""
+}

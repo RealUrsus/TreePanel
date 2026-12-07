@@ -1,0 +1,47 @@
+{
+  "name": "joplin-plugin-tree-panel",
+  "version": "1.0.0",
+  "description": "Notebooks and notes in one collapsible tree that replaces both Joplin's sidebar and note list, so your notes get more room.",
+  "author": "Real.Ursus",
+  "license": "MIT",
+  "homepage": "https://github.com/RealUrsus/TreePanel#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RealUrsus/TreePanel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RealUrsus/TreePanel/issues"
+  },
+  "keywords": [
+    "joplin-plugin",
+    "tree",
+    "sidebar",
+    "panel",
+    "notebooks",
+    "folders",
+    "notes",
+    "explorer",
+    "file-tree"
+  ],
+  "files": [
+    "publish"
+  ],
+  "scripts": {
+    "dist": "webpack --env joplin-plugin-config=buildMain && webpack --env joplin-plugin-config=buildExtraScripts && webpack --env joplin-plugin-config=createArchive",
+    "prepare": "npm run dist",
+    "test": "node test/tree.test.js && tsc src/history.ts --outDir .test-build --module commonjs --target es2019 --skipLibCheck && node test/history.test.js",
+    "updateVersion": "webpack --env joplin-plugin-config=updateVersion"
+  },
+  "devDependencies": {
+    "@types/node": "^18.7.13",
+    "chalk": "^4.1.0",
+    "copy-webpack-plugin": "^11.0.0",
+    "fs-extra": "^10.1.0",
+    "glob": "^8.0.3",
+    "tar": "^6.1.11",
+    "ts-loader": "^9.3.1",
+    "typescript": "^4.8.2",
+    "webpack": "^5.74.0",
+    "webpack-cli": "^4.10.0"
+  }
+}

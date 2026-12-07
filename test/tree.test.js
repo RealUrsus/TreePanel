@@ -1,0 +1,63 @@
+const assert = require('assert');
+const { buildTree, filterTree, filterByIds, ancestorIds } = require('../src/panel/tree.js');
+
+const folders = [
+	{ id: 'b', title: 'Work', parent_id: '' },
+	{ id: 'a', title: 'Archive', parent_id: '' },
+	{ id: 'c', title: 'Projects', parent_id: 'b' },
+	{ id: 'd', title: 'Alpha', parent_id: 'c' },
+];
+const notes = [
+	{ id: 'n1', title: 'note 10', parent_id: 'b' },
+	{ id: 'n2', title: 'note 2', parent_id: 'b' },
+	{ id: 'n3', title: 'Roadmap', parent_id: 'd' },
+	{ id: 'n4', title: 'Old stuff', parent_id: 'a' },
+	{ id: 'n5', title: 'Orphan', parent_id: 'missing' },
+];
+
+const t = buildTree(folders, notes);
+assert.deepStrictEqual(t.roots.map(r => r.folder.title), ['Archive', 'Work'], 'roots sorted');
+const work = t.roots[1];
+assert.deepStrictEqual(work.notes.map(n => n.title), ['note 2', 'note 10'], 'numeric-aware sort');
+assert.strictEqual(work.folders[0].folders[0].notes[0].title, 'Roadmap', 'nesting');
+assert.deepStrictEqual(t.rootNotes.map(n => n.title), ['Orphan'], 'orphans at root');
+
+assert.strictEqual(filterTree(t, '  '), t, 'empty query returns same tree');
+const f = filterTree(t, 'road');
+assert.deepStrictEqual(f.roots.map(r => r.folder.title), ['Work']);
+assert.strictEqual(f.roots[0].notes.length, 0, 'non-matching sibling notes hidden');
+assert.strictEqual(f.roots[0].folders[0].folders[0].notes[0].title, 'Roadmap');
+const g = filterTree(t, 'projects');
+assert.strictEqual(g.roots[0].folders[0].folders[0].notes.length, 1, 'folder-name match keeps contents');
+assert.strictEqual(filterTree(t, 'zzz').roots.length, 0);
+
+assert.deepStrictEqual(ancestorIds(t, 'n3', notes), ['d', 'c', 'b'], 'ancestors nearest first');
+assert.deepStrictEqual(ancestorIds(t, 'n5', notes), []);
+
+// filter by ids (full-text results)
+const fi = filterByIds(t, new Set(['n3', 'n5']));
+assert.deepStrictEqual(fi.roots.map(r => r.folder.title), ['Work'], 'only folders with hits');
+assert.strictEqual(fi.roots[0].notes.length, 0);
+assert.strictEqual(fi.roots[0].folders[0].folders[0].notes[0].id, 'n3');
+assert.deepStrictEqual(fi.rootNotes.map(n => n.id), ['n5']);
+assert.strictEqual(filterByIds(t, new Set()).roots.length, 0);
+
+// sort modes
+const dated = [
+	{ id: 'a', title: 'B note', parent_id: 'b', user_updated_time: 300, user_created_time: 1 },
+	{ id: 'b', title: 'A note', parent_id: 'b', user_updated_time: 100, user_created_time: 3 },
+	{ id: 'c', title: 'C note', parent_id: 'b', user_updated_time: 200, user_created_time: 2 },
+];
+const titles = (sort) => buildTree(folders, dated, sort).roots.find(r => r.folder.id === 'b').notes.map(n => n.title);
+assert.deepStrictEqual(titles({ field: 'name', desc: false }), ['A note', 'B note', 'C note']);
+assert.deepStrictEqual(titles({ field: 'name', desc: true }), ['C note', 'B note', 'A note']);
+assert.deepStrictEqual(titles({ field: 'updated', desc: true }), ['B note', 'C note', 'A note']);
+assert.deepStrictEqual(titles({ field: 'updated', desc: false }), ['A note', 'C note', 'B note']);
+assert.deepStrictEqual(titles({ field: 'created', desc: true }), ['A note', 'C note', 'B note']);
+assert.deepStrictEqual(buildTree(folders, dated, { field: 'name', desc: true }).roots.map(r => r.folder.title), ['Work', 'Archive'], 'folders follow name direction');
+assert.deepStrictEqual(buildTree(folders, dated, { field: 'updated', desc: true }).roots.map(r => r.folder.title), ['Archive', 'Work'], 'folders stay by name in date modes');
+
+// cycle safety
+const cyc = buildTree([{ id: 'x', title: 'x', parent_id: 'y' }, { id: 'y', title: 'y', parent_id: 'x' }], [{ id: 'q', title: 'q', parent_id: 'x' }]);
+assert.deepStrictEqual(ancestorIds(cyc, 'q', [{ id: 'q', parent_id: 'x' }]).length, 2);
+console.log('all tree tests passed');

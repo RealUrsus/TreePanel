@@ -1,0 +1,277 @@
+/* Obsidian-like file explorer. Uses Joplin theme variables with fallbacks. */
+html, body {
+	margin: 0;
+	height: 100%;
+	background: var(--joplin-background-color, #1e1e1e);
+	color: var(--joplin-color, #dcddde);
+	font-family: var(--ot-font-family, var(--joplin-font-family, -apple-system, 'Segoe UI', sans-serif));
+	font-size: var(--ot-font-size, 13px);
+}
+
+#app {
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	overflow: hidden;
+}
+
+.ot-header {
+	display: flex;
+	justify-content: center;
+	gap: 2px;
+	padding: 6px 6px 2px;
+}
+
+.ot-iconbtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 2em;
+	height: 2em;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--joplin-color-faded, #999);
+	cursor: pointer;
+}
+.ot-iconbtn:hover {
+	background: var(--joplin-background-color-hover3, rgba(255, 255, 255, 0.08));
+	color: var(--joplin-color, #dcddde);
+}
+
+.ot-searchwrap { padding: 4px 8px 6px; }
+.ot-searchrow { position: relative; }
+.ot-searchrow .ot-search { padding-left: 2em; padding-right: 2em; }
+.ot-searchicon {
+	position: absolute;
+	left: 0.55em;
+	top: 50%;
+	transform: translateY(-50%);
+	display: inline-flex;
+	color: var(--joplin-color-faded, #888);
+	pointer-events: none;
+}
+.ot-searchicon svg { width: 1.1em; height: 1.1em; }
+.ot-clear { position: absolute; right: 0.15em; top: 50%; transform: translateY(-50%); width: 1.7em; height: 1.7em; }
+.ot-searchbar { padding-bottom: 2px; }
+
+/* Search results */
+.ot-resultcount { padding: 4px 6px 6px; color: var(--joplin-color-faded, #888); font-size: 0.9em; }
+.ot-result {
+	padding: 4px 8px;
+	border-radius: 4px;
+	cursor: pointer;
+	user-select: none;
+}
+.ot-result.ot-selected { background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25)); }
+.ot-resulttitle { white-space: nowrap; }
+.ot-resultpath { white-space: nowrap; font-size: 0.85em; color: var(--joplin-color-faded, #888); }
+mark {
+	background: var(--joplin-search-match-color, rgba(255, 200, 0, 0.35));
+	color: inherit;
+	border-radius: 2px;
+}
+.ot-search {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 0.3em 0.6em;
+	border: 1px solid var(--joplin-divider-color, #3a3a3a);
+	border-radius: 4px;
+	background: var(--joplin-background-color3, rgba(255, 255, 255, 0.04));
+	color: inherit;
+	font: inherit;
+	outline: none;
+}
+.ot-search:focus { border-color: var(--joplin-color-hover, #7f6df2); }
+
+.ot-list {
+	flex: 1;
+	overflow: auto;
+	padding: 0 6px 12px;
+}
+.ot-tree { min-width: max-content; }
+
+.ot-row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-height: 1.85em;
+	padding: 0 6px 0 2px;
+	border-radius: 4px;
+	cursor: pointer;
+	user-select: none;
+	line-height: 1.85em;
+}
+
+.ot-chevron {
+	display: inline-flex;
+	flex: none;
+	width: 16px;
+	justify-content: center;
+	color: var(--joplin-color-faded, #888);
+	transition: transform 0.12s ease;
+}
+.ot-open > .ot-chevron { transform: rotate(90deg); }
+.ot-spacer { visibility: hidden; }
+
+.ot-label {
+	flex: 1;
+	white-space: nowrap;
+	padding-right: 0.5em;
+}
+.ot-folder .ot-label { font-weight: 500; }
+.ot-note .ot-label { color: var(--joplin-color-faded, #b0b0b0); }
+.ot-done { text-decoration: line-through; opacity: 0.6; }
+
+.ot-note.ot-selected {
+	background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25));
+}
+.ot-note.ot-selected .ot-label { color: var(--joplin-color, #fff); }
+
+/* Indent guide, as in Obsidian */
+.ot-children {
+	margin-left: 9px;
+	padding-left: 6px;
+	border-left: 1px solid var(--joplin-divider-color, rgba(255, 255, 255, 0.1));
+}
+
+
+.ot-empty {
+	padding: 16px 8px;
+	text-align: center;
+	color: var(--joplin-color-faded, #888);
+}
+
+/* Sort menu */
+.ot-menu {
+	position: fixed;
+	top: 3em;
+	left: 8px;
+	right: 8px;
+	z-index: 10;
+	padding: 4px;
+	border: 1px solid var(--joplin-divider-color, #3a3a3a);
+	border-radius: 6px;
+	background: var(--joplin-background-color, #252525);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.ot-menuitem {
+	padding: 4px 8px 4px 22px;
+	border-radius: 4px;
+	cursor: pointer;
+	position: relative;
+}
+.ot-menuitem:hover { background: var(--joplin-background-color-hover3, rgba(255, 255, 255, 0.08)); }
+.ot-menuitem.ot-checked::before {
+	content: '✓';
+	position: absolute;
+	left: 7px;
+}
+
+.ot-iconbtn:disabled { opacity: 0.3; cursor: default; background: transparent; }
+
+/* Scale icons with the font size */
+.ot-iconbtn svg { width: 1.2em; height: 1.2em; }
+.ot-chevron { width: 1.25em; }
+.ot-chevron svg { width: 1.05em; height: 1.05em; }
+.ot-header { flex-wrap: wrap; }
+
+/* Keep each row's expand arrow visible when the tree is scrolled sideways */
+.ot-chevron { position: sticky; left: 2px; z-index: 1; }
+.ot-hscrolled .ot-chevron { background: var(--joplin-background-color, #1e1e1e); }
+
+/* Scrollbars follow the theme (the default one is light grey) */
+.ot-list::-webkit-scrollbar {
+	width: 12px;
+	height: 12px;
+}
+.ot-list::-webkit-scrollbar-track,
+.ot-list::-webkit-scrollbar-corner {
+	background: transparent;
+}
+.ot-list::-webkit-scrollbar-button {
+	display: none;
+}
+.ot-list::-webkit-scrollbar-thumb {
+	background-color: color-mix(in srgb, var(--joplin-color, #dcddde) 28%, transparent);
+	border: 3px solid transparent;
+	border-radius: 8px;
+	background-clip: content-box;
+}
+.ot-list::-webkit-scrollbar-thumb:hover {
+	background-color: color-mix(in srgb, var(--joplin-color, #dcddde) 50%, transparent);
+}
+
+/* Notebook icons */
+.ot-foldericon {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 1.45em;
+	height: 1.45em;
+	margin-right: 0.35em;
+	font-size: 1.05em;
+	line-height: 1;
+}
+.ot-foldericon img { width: 100%; height: 100%; object-fit: contain; }
+.ot-defaulticon { color: var(--joplin-color-faded, #888); }
+.ot-defaulticon svg { width: 1.1em; height: 1.1em; }
+
+/* Right-click menu, rename box */
+.ot-ctxmenu { right: auto; left: 0; top: 0; min-width: 11em; z-index: 100; }
+.ot-ctxitem { display: flex; align-items: center; gap: 0.6em; padding-left: 8px; }
+.ot-ctxitem::before { content: none !important; }
+.ot-ctxicon { display: inline-flex; width: 1.2em; height: 1.2em; }
+.ot-ctxicon svg { width: 100%; height: 100%; }
+.ot-danger { color: #e5484d; }
+.ot-rename {
+	box-sizing: border-box;
+	width: calc(100% - 0.5em);
+	min-width: 8em;
+	padding: 0 0.3em;
+	border: 1px solid var(--joplin-color-hover, #7f6df2);
+	border-radius: 3px;
+	background: var(--joplin-background-color3, rgba(255, 255, 255, 0.06));
+	color: inherit;
+	font: inherit;
+	line-height: 1.5;
+	outline: none;
+}
+
+/* Note counts */
+/* Note counts: right-aligned like Joplin's sidebar (.note-count-label { padding-left: 8px }) */
+.ot-count {
+	flex: none;
+	margin-left: auto;
+	padding-left: 8px;
+	padding-right: 2px;
+	font-weight: normal;
+	color: var(--joplin-color-faded2, var(--joplin-color-faded, #999));
+	font-variant-numeric: tabular-nums;
+	/* The tree is as wide as its longest row (long titles scroll sideways), so
+	   the end of a row can be past the panel's edge. Sticky keeps the count at
+	   the visible right edge instead: 12px = list padding + row padding. */
+	position: sticky;
+	right: 12px;
+	z-index: 1;
+	background: var(--joplin-background-color, #1e1e1e);
+}
+.ot-folder.ot-selected .ot-count { background: var(--joplin-selected-color, #3a3a3a); }
+
+/* Selected notebook, and the item a right-click menu belongs to */
+.ot-folder.ot-selected { background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25)); }
+.ot-ctxtarget { box-shadow: inset 0 0 0 1px var(--joplin-color-faded, #888); }
+.ot-ctxsep { height: 1px; margin: 4px 6px; background: var(--joplin-divider-color, #3a3a3a); }
+
+/* Move to notebook picker */
+.ot-modal { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-start; justify-content: center; padding-top: 12%; }
+.ot-dialog { box-sizing: border-box; width: calc(100% - 16px); max-width: 22em; max-height: 70%; display: flex; flex-direction: column; background: var(--joplin-background-color, #fff); color: var(--joplin-color, #333); border: 1px solid var(--joplin-divider-color, #888); border-radius: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); padding: 8px; gap: 6px; }
+.ot-dialog-title { font-weight: 600; padding: 2px 4px; }
+.ot-dialog-input { box-sizing: border-box; width: 100%; padding: 0.3em 0.5em; border: 1px solid var(--joplin-divider-color, #888); border-radius: 4px; background: var(--joplin-background-color3, rgba(255, 255, 255, 0.06)); color: inherit; font: inherit; outline: none; }
+.ot-dialog-input:focus { border-color: var(--joplin-color-hover, #7f6df2); }
+.ot-dialog-list { overflow: auto; min-height: 3em; }
+.ot-pick { padding: 0.25em 0.5em; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.ot-pick.ot-active { background: var(--joplin-selected-color, rgba(127, 127, 127, 0.3)); }
+.ot-pick.ot-disabled { opacity: 0.45; cursor: default; }
