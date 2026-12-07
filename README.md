@@ -1,6 +1,8 @@
 # Tree Panel
 
-Notebooks and notes in one collapsible tree, like Obsidian's file explorer.
+An Obsidian-like file explorer for Joplin: notebooks and notes in one collapsible tree, the way Obsidian's sidebar shows folders and files.
+
+Plugin page: https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/
 
 ## More room for your notes
 
@@ -66,6 +68,7 @@ npm run dist
 
 ## Source and support
 
+- Plugin page: https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/
 - Source code: https://github.com/RealUrsus/TreePanel
 - Report a problem or request a feature: https://github.com/RealUrsus/TreePanel/issues
 

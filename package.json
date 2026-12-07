@@ -1,7 +1,7 @@
 {
   "name": "joplin-plugin-tree-panel",
   "version": "1.0.0",
-  "description": "Notebooks and notes in one collapsible tree that replaces both Joplin's sidebar and note list, so your notes get more room.",
+  "description": "Obsidian-like file explorer for Joplin: notebooks and notes in one collapsible tree that replaces both the sidebar and the note list, so your notes get more room.",
   "author": "Real.Ursus",
   "license": "MIT",
   "homepage": "https://github.com/RealUrsus/TreePanel#readme",
