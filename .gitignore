@@ -2,6 +2,7 @@
 node_modules/
 dist/
 build/
+publish/
 .test-build/
 *.tgz
 CLAUDE.md
