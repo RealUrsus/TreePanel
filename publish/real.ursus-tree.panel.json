@@ -35,6 +35,6 @@
 	"platforms": [
 		"desktop"
 	],
-	"_publish_hash": "sha256:121ba33a2a036babe88a39de32402b95c026228cb32dbb15aa25ddd75da5ba0a",
-	"_publish_commit": "main:1de6856a7b9beabc6c8aba2a936e1363f1b9b723"
+	"_publish_hash": "sha256:ee5fb4ed54ce0e9007301a26111d7d332b32f4c8bcfb529f0fa1ebc24ef04def",
+	"_publish_commit": "main:63f7702fbd700ddb64ddc766b0d1eefd6b1452df"
 }
