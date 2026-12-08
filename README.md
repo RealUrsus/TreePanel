@@ -23,7 +23,9 @@ Joplin normally uses three columns: the notebook sidebar, the note list, and the
 - New note and new notebook buttons (right-click a notebook to add a note or sub-notebook there)
 - Notebook icons shown as set in Joplin (emoji or image file), never changed
 - Click a notebook to open it in Joplin (the arrow expands and collapses it)
-- Right-click a notebook for New note and New sub-notebook (Joplin's own notebook dialog); right-click a notebook or note to rename it (inline) or delete it; notes and notebooks can also be moved with Move to notebook (notebooks can go to the top level). Delete asks first and moves the item to Joplin's Trash
+- Right-click a notebook for New note and New sub-notebook (Joplin's own notebook dialog); right-click a notebook or note to rename it (inline) or delete it; Edit tags on a note opens Joplin's tag dialog; Copy Markdown link on a note copies `[title](:/id)` to paste into another note; notes and notebooks can also be moved with Move to notebook (notebooks can go to the top level). Delete asks first and moves the item to Joplin's Trash
+- Select several notes or notebooks with Ctrl+click (Cmd+click on macOS) or Shift+click, then right-click to tag, copy links, move or delete them together, or drag them
+- Drag and drop like Joplin's sidebar: drop notes or notebooks on a notebook to move them there, or drop a notebook on the toolbar or empty space to make it top level. Hovering a closed notebook opens it. Drag a note into the editor to insert a link to it
 - Optional note counts next to each notebook (off by default; includes sub-notebooks)
 - To-dos shown with a checkbox
 - Themes from Joplin (Tree Panel (default), Same as Joplin, Light, Dark, OLED Dark, Solarized, Dracula, Nord, Aritim Dark), plus custom text and background colors
@@ -53,7 +55,6 @@ Other commands (assignable in Keyboard Shortcuts):
 
 - Joplin does not let plugins move panels, so the one-time drag into the sidebar position is manual.
 - Notebooks always sort by name. Date sorting applies to notes only.
-- No drag-and-drop yet, and no keyboard shortcut for delete. Deleting a notebook moves it and everything in it to the Trash.
 - Desktop only.
 
 ## Development

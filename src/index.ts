@@ -382,69 +382,125 @@ async function renameItem(kind: string, id: unknown, title: unknown): Promise<bo
 	}
 }
 
-// Moves a note or a notebook (the same change as Joplin's "Move to notebook" or
-// dragging a notebook). A notebook can go to the top level ('' as the target) but
-// never into itself or one of its own sub-notebooks.
-async function moveItem(kind: unknown, id: unknown, targetId: unknown): Promise<boolean> {
-	if (typeof id !== 'string' || typeof targetId !== 'string') return false;
-	const isFolder = kind === 'folder';
-	const item = isFolder ? folders.get(id) : notes.get(id);
-	if (!item || (item.parent_id || '') === targetId) return false;
-	if (targetId && !folders.has(targetId)) return false;
-	if (isFolder && (!targetId ? false : folderAndDescendants(id).includes(targetId))) return false;
-	if (!isFolder && !targetId) return false; // a note always lives in a notebook
-	try {
-		await joplin.data.put([isFolder ? 'folders' : 'notes', id], null, { parent_id: targetId });
-		item.parent_id = targetId;
-		return true;
-	} catch (e) {
-		console.warn('tree-panel: move failed', e);
-		return false;
-	} finally {
-		await pushTree();
-	}
+type ItemRef = { kind: 'note' | 'folder', id: string };
+
+// The valid { kind, id } entries of a list sent by the panel.
+function toItems(raw: unknown): ItemRef[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.filter(i => i && isKind(i.kind) && typeof i.id === 'string').map(i => ({ kind: i.kind, id: i.id }));
 }
 
-// Deleting always moves the item to Joplin's trash, where it can be restored.
-// The plugin never passes the "permanent" option, and asks first.
-async function deleteItem(kind: string, id: unknown): Promise<boolean> {
-	if (!isKind(kind) || typeof id !== 'string') return false;
-
-	let question: string;
-	let folderIds: string[] = [];
-	if (kind === 'folder') {
-		const folder = folders.get(id);
-		if (!folder) return false;
-		folderIds = folderAndDescendants(id);
-		const noteCount = Array.from(notes.values()).filter(n => folderIds.includes(n.parent_id)).length;
-		const subCount = folderIds.length - 1;
-		const contents = [`${noteCount} ${noteCount === 1 ? 'note' : 'notes'}`];
-		if (subCount) contents.push(`${subCount} ${subCount === 1 ? 'sub-notebook' : 'sub-notebooks'}`);
-		question = `Move the notebook "${folder.title}" and everything in it (${contents.join(' and ')}) to the trash?`;
-	} else {
-		const note = notes.get(id);
-		if (!note) return false;
-		question = `Move the note "${note.title}" to the trash?`;
+// Whether a folder is one of `set` or below one of them.
+function isInsideAny(folderId: string, set: Set<string>): boolean {
+	const seen = new Set<string>();
+	for (let id = folderId; id && !seen.has(id); id = folders.get(id)?.parent_id || '') {
+		if (set.has(id)) return true;
+		seen.add(id);
 	}
+	return false;
+}
 
-	const answer = await joplin.views.dialogs.showMessageBox(`${question}\n\nYou can restore it from Joplin's Trash.`);
-	if (answer !== 0) return false;
-
+// Moves notes and notebooks into a notebook ('' = top level, notebooks only),
+// the same change as Joplin's "Move to notebook" or a drag in its sidebar.
+// Used by the Move picker (one item) and by drag and drop (a list, ready for
+// multiselect). Each item is checked on its own: a notebook never goes into
+// itself or one of its sub-notebooks, a note never goes to the top level, and
+// an item inside another moved notebook is skipped (it moves with it).
+// Returns how many items moved; the tree is pushed once at the end.
+async function moveItems(rawItems: unknown, targetId: unknown): Promise<number> {
+	if (typeof targetId !== 'string') return 0;
+	if (targetId && !folders.has(targetId)) return 0;
+	const items = toItems(rawItems);
+	const movingFolders = new Set(items.filter(i => i.kind === 'folder').map(i => i.id));
+	const insideMoved = (folderId: string) => isInsideAny(folderId, movingFolders);
+	let moved = 0;
 	try {
-		await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id]);
-		if (kind === 'folder') {
-			for (const n of Array.from(notes.values())) if (folderIds.includes(n.parent_id)) notes.delete(n.id);
-			folderIds.forEach(f => folders.delete(f));
-		} else {
-			notes.delete(id);
+		for (const { kind, id } of items) {
+			const isFolder = kind === 'folder';
+			const item = isFolder ? folders.get(id) : notes.get(id);
+			if (!item) continue;
+			const parent = item.parent_id || '';
+			if (parent === targetId || insideMoved(parent)) continue;
+			if (!isFolder && !targetId) continue; // a note always lives in a notebook
+			if (isFolder && targetId && folderAndDescendants(id).includes(targetId)) continue;
+			try {
+				await joplin.data.put([isFolder ? 'folders' : 'notes', id], null, { parent_id: targetId });
+				item.parent_id = targetId;
+				moved++;
+			} catch (e) {
+				console.warn('tree-panel: move failed', e);
+			}
 		}
-		return true;
-	} catch (e) {
-		console.warn('tree-panel: delete failed', e);
-		return false;
 	} finally {
 		await pushTree();
 	}
+	return moved;
+}
+
+const plural = (n: number, word: string) => `${n} ${n === 1 ? word : word + 's'}`;
+
+// Deleting always moves items to Joplin's trash, where they can be restored.
+// The plugin never passes the "permanent" option, and asks first, once for
+// the whole list. Items inside a deleted notebook go with it.
+async function deleteItems(rawItems: unknown): Promise<number> {
+	const all = toItems(rawItems);
+	const folderSet = new Set(all.filter(i => i.kind === 'folder' && folders.has(i.id)).map(i => i.id));
+	const seen = new Set<string>();
+	const items = all.filter(i => {
+		const item = i.kind === 'folder' ? folders.get(i.id) : notes.get(i.id);
+		const key = i.kind + ':' + i.id;
+		if (!item || seen.has(key) || isInsideAny(item.parent_id || '', folderSet)) return false;
+		seen.add(key);
+		return true;
+	});
+	if (!items.length) return 0;
+
+	const folderItems = items.filter(i => i.kind === 'folder');
+	const noteItems = items.filter(i => i.kind === 'note');
+	const inside = new Set(folderItems.flatMap(f => folderAndDescendants(f.id)));
+	const innerNotes = Array.from(notes.values()).filter(n => inside.has(n.parent_id)).length;
+	const subCount = inside.size - folderItems.length;
+	const contents = [plural(innerNotes, 'note')];
+	if (subCount) contents.push(plural(subCount, 'sub-notebook'));
+
+	let question: string;
+	if (items.length === 1 && folderItems.length) {
+		question = `Move the notebook "${folders.get(folderItems[0].id).title}" and everything in it (${contents.join(' and ')}) to the trash?`;
+	} else if (items.length === 1) {
+		question = `Move the note "${notes.get(noteItems[0].id).title}" to the trash?`;
+	} else {
+		const what = [];
+		if (noteItems.length) what.push(plural(noteItems.length, 'note'));
+		if (folderItems.length) what.push(plural(folderItems.length, 'notebook'));
+		question = `Move ${what.join(' and ')} to the trash?`;
+		if (folderItems.length) question += ` The ${folderItems.length === 1 ? 'notebook contains' : 'notebooks contain'} ${contents.join(' and ')}.`;
+	}
+
+	const answer = await joplin.views.dialogs.showMessageBox(`${question}\n\nYou can restore ${items.length === 1 ? 'it' : 'them'} from Joplin's Trash.`);
+	if (answer !== 0) return 0;
+
+	let deleted = 0;
+	try {
+		for (const { kind, id } of items) {
+			try {
+				await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id]);
+			} catch (e) {
+				console.warn('tree-panel: delete failed', e);
+				continue;
+			}
+			deleted++;
+			if (kind === 'folder') {
+				const ids = new Set(folderAndDescendants(id));
+				for (const n of Array.from(notes.values())) if (ids.has(n.parent_id)) notes.delete(n.id);
+				ids.forEach(f => folders.delete(f));
+			} else {
+				notes.delete(id);
+			}
+		}
+	} finally {
+		await pushTree();
+	}
+	return deleted;
 }
 
 // Applies changes reported by the events API. Returns true if the tree changed.
@@ -701,9 +757,18 @@ joplin.plugins.register({
 			case 'rename':
 				return await renameItem(msg.kind, msg.id, msg.title);
 			case 'move':
-				return await moveItem(msg.kind, msg.id, msg.folderId);
+				return await moveItems(msg.items, msg.targetId);
 			case 'delete':
-				return await deleteItem(msg.kind, msg.id);
+				return await deleteItems(msg.items);
+			case 'setTags': {
+				// Joplin's own "Add or remove tags" dialog. Takes a list, ready for multiselect.
+				const ids = Array.isArray(msg.ids) ? msg.ids.filter((id: unknown) => typeof id === 'string' && notes.has(id)) : [];
+				if (ids.length) await joplin.commands.execute('setTags', ids);
+				return;
+			}
+			case 'copyText':
+				if (typeof msg.text === 'string' && msg.text) await joplin.clipboard.writeText(msg.text);
+				return;
 			case 'search': {
 				const query = String(msg.query || '').trim();
 				if (!query) return [];

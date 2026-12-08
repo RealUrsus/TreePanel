@@ -102,7 +102,71 @@
 		return out;
 	}
 
-	const api = { buildTree, filterTree, filterByIds, ancestorIds };
+	// True if folder `id` is `ancestorId` or somewhere below it.
+	function isInside(tree, id, ancestorId) {
+		const seen = new Set();
+		while (id && !seen.has(id)) {
+			if (id === ancestorId) return true;
+			seen.add(id);
+			const node = tree.nodes.get(id);
+			id = node ? node.folder.parent_id : '';
+		}
+		return false;
+	}
+
+	// Cleans up a list of dragged items ({ kind: 'note' | 'folder', id }):
+	// drops unknown and duplicate items, and items inside a dragged notebook
+	// (they move with it). Each returned item carries its current `parent`.
+	function normalizeDrag(tree, items, notes) {
+		const noteParent = new Map();
+		for (const n of notes || []) noteParent.set(n.id, n.parent_id || '');
+		const seen = new Set();
+		const valid = [];
+		for (const it of items || []) {
+			if (!it || (it.kind !== 'note' && it.kind !== 'folder') || typeof it.id !== 'string') continue;
+			const key = it.kind + ':' + it.id;
+			if (seen.has(key)) continue;
+			let parent;
+			if (it.kind === 'folder') {
+				const node = tree.nodes.get(it.id);
+				if (!node) continue;
+				parent = node.folder.parent_id || '';
+			} else {
+				if (!noteParent.has(it.id)) continue;
+				parent = noteParent.get(it.id);
+			}
+			seen.add(key);
+			valid.push({ kind: it.kind, id: it.id, parent });
+		}
+		const draggedFolders = valid.filter(it => it.kind === 'folder').map(it => it.id);
+		return valid.filter(it => !draggedFolders.some(f => isInside(tree, it.parent, f)));
+	}
+
+	// Whether normalized items can be dropped into a notebook ('' = top level):
+	// notes need a notebook, a notebook can't go into itself or below itself,
+	// and at least one item must actually change place.
+	function canDrop(tree, items, targetId) {
+		const target = targetId || '';
+		if (!items || !items.length) return false;
+		if (target && !tree.nodes.has(target)) return false;
+		let moves = false;
+		for (const it of items) {
+			if (it.kind === 'note' && !target) return false;
+			if (it.kind === 'folder' && target && isInside(tree, target, it.id)) return false;
+			if ((it.parent || '') !== target) moves = true;
+		}
+		return moves;
+	}
+
+	// Markdown links to notes, one per line, the way Joplin writes them:
+	// [title](:/id) with brackets in the title escaped.
+	function markdownLinks(notes) {
+		return (notes || []).filter(Boolean)
+			.map(n => '[' + (n.title || 'Untitled').replace(/([[\]])/g, '\\$1') + '](:/' + n.id + ')')
+			.join('\n');
+	}
+
+	const api = { buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.TreePanelLogic = api;
 })(typeof self !== 'undefined' ? self : this);

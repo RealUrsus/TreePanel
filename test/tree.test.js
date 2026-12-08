@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { buildTree, filterTree, filterByIds, ancestorIds } = require('../src/panel/tree.js');
+const { buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks } = require('../src/panel/tree.js');
 
 const folders = [
 	{ id: 'b', title: 'Work', parent_id: '' },
@@ -60,4 +60,34 @@ assert.deepStrictEqual(buildTree(folders, dated, { field: 'updated', desc: true 
 // cycle safety
 const cyc = buildTree([{ id: 'x', title: 'x', parent_id: 'y' }, { id: 'y', title: 'y', parent_id: 'x' }], [{ id: 'q', title: 'q', parent_id: 'x' }]);
 assert.deepStrictEqual(ancestorIds(cyc, 'q', [{ id: 'q', parent_id: 'x' }]).length, 2);
+
+// drag and drop
+const N = items => normalizeDrag(t, items, notes);
+assert.deepStrictEqual(N([{ kind: 'note', id: 'n3' }]), [{ kind: 'note', id: 'n3', parent: 'd' }], 'item gets its parent');
+assert.deepStrictEqual(N([{ kind: 'note', id: 'n3' }, { kind: 'note', id: 'n3' }, { kind: 'note', id: 'nope' }, { kind: 'x', id: 'a' }, null]).length, 1, 'duplicates and unknown items dropped');
+assert.deepStrictEqual(N([{ kind: 'note', id: 'n3' }, { kind: 'folder', id: 'c' }, { kind: 'folder', id: 'd' }, { kind: 'note', id: 'n1' }]).map(i => i.id), ['c', 'n1'], 'items inside a dragged notebook move with it');
+assert.deepStrictEqual(N([{ kind: 'folder', id: 'b' }]), [{ kind: 'folder', id: 'b', parent: '' }]);
+
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n3' }]), 'a'), true, 'note into another notebook');
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n3' }]), 'd'), false, 'note already there');
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n3' }]), ''), false, 'notes need a notebook');
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n3' }]), 'missing'), false, 'unknown target');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'c' }]), 'a'), true, 'notebook into another');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'c' }]), ''), true, 'notebook to top level');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'b' }]), ''), false, 'already top level');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'c' }]), 'c'), false, 'not into itself');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'b' }]), 'd'), false, 'not below itself');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'c' }]), 'b'), false, 'already in parent');
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n1' }, { kind: 'note', id: 'n3' }]), 'b'), true, 'one of several moves');
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n1' }, { kind: 'folder', id: 'c' }]), 'a'), true, 'mixed');
+assert.strictEqual(canDrop(t, N([{ kind: 'note', id: 'n1' }, { kind: 'folder', id: 'c' }]), ''), false, 'mixed with a note: no top level');
+assert.strictEqual(canDrop(t, N([{ kind: 'folder', id: 'a' }, { kind: 'folder', id: 'c' }]), 'd'), false, 'one invalid item blocks the drop');
+assert.strictEqual(canDrop(t, [], 'a'), false, 'nothing to drop');
+assert.strictEqual(canDrop(cyc, normalizeDrag(cyc, [{ kind: 'folder', id: 'x' }], []), 'y'), false, 'cycle safe');
+
+// markdown links
+assert.strictEqual(markdownLinks([{ id: 'n1', title: 'Plan [v2]' }]), '[Plan \\[v2\\]](:/n1)', 'brackets escaped');
+assert.strictEqual(markdownLinks([{ id: 'a', title: '' }, undefined, { id: 'b', title: 'B' }]), '[Untitled](:/a)\n[B](:/b)', 'one per line, unknown skipped');
+assert.strictEqual(markdownLinks([]), '');
+
 console.log('all tree tests passed');

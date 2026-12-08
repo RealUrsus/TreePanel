@@ -263,6 +263,20 @@ mark {
 /* Selected notebook, and the item a right-click menu belongs to */
 .ot-folder.ot-selected { background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25)); }
 .ot-ctxtarget { box-shadow: inset 0 0 0 1px var(--joplin-color-faded, #888); }
+/* Multiselection: same look as the selection, on every selected row */
+.ot-multi, .ot-result.ot-multi { background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25)); }
+.ot-note.ot-multi .ot-label { color: var(--joplin-color, #fff); }
+.ot-folder.ot-multi .ot-count { background: var(--joplin-selected-color, #3a3a3a); }
+.ot-ctxtitle { padding: 4px 10px 2px; font-size: 0.85em; color: var(--joplin-color-faded, #999); }
+
+/* Drag and drop: the rows being dragged, the notebook a drop would go into,
+   and the whole tree when a drop would make notebooks top level. */
+.ot-dragging { opacity: 0.5; }
+.ot-row.ot-droptarget {
+	background: var(--joplin-background-color-hover3, rgba(127, 127, 127, 0.2));
+	box-shadow: inset 0 0 0 2px var(--joplin-color-faded, #888);
+}
+.ot-list.ot-droproot { box-shadow: inset 0 0 0 2px var(--joplin-color-faded, #888); }
 .ot-ctxsep { height: 1px; margin: 4px 6px; background: var(--joplin-divider-color, #3a3a3a); }
 
 /* Move to notebook picker */
