@@ -121,14 +121,14 @@ function setIcon(id: string, time: number, icon: unknown) {
 // folders), so this is also how folder changes are found: the light folder
 // list is fetched on every poll and compared with the last one. Any edit to a
 // notebook (title, parent, icon) changes its updated_time.
-let folderSig = '';
+let folderSig: string | null = null; // null until the first load
 
 // Reloads the folders if they changed. Returns true if they did.
 async function loadFolders(): Promise<boolean> {
 	const rows: Folder[] = await fetchAll(['folders'], FOLDER_FIELDS);
 	const sig = rows.map(f => `${f.id}:${f.parent_id}:${f.updated_time}`).sort().join('|');
 	if (sig === folderSig) return false;
-	if (folderSig) noteLocalChange(); // '' is the first load, not a change
+	if (folderSig !== null) noteLocalChange(); // the first load is not a change
 	folderSig = sig;
 	folders.clear();
 	for (const f of rows) folders.set(f.id, f);
@@ -154,8 +154,10 @@ async function loadFolders(): Promise<boolean> {
 
 async function loadAll() {
 	await loadFolders();
+	// Fetch first, then swap: a tree pushed meanwhile must not see an empty cache.
+	const rows: Note[] = await fetchAll(['notes'], NOTE_FIELDS);
 	notes.clear();
-	for (const n of await fetchAll(['notes'], NOTE_FIELDS)) notes.set(n.id, n);
+	for (const n of rows) notes.set(n.id, n);
 }
 
 // Loads one note by id. Returns null if it does not exist, is in the trash,
@@ -283,7 +285,6 @@ const FONT_STACKS: Record<string, string> = {
 	inter: "Inter, 'Segoe UI', system-ui, sans-serif",
 	segoe: "'Segoe UI', Tahoma, sans-serif",
 	verdana: 'Verdana, Geneva, sans-serif',
-	georgia: 'Georgia, serif',
 	cascadia: "'Cascadia Code', 'Cascadia Mono', Consolas, monospace",
 	jetbrains: "'JetBrains Mono', Consolas, monospace",
 };
@@ -364,7 +365,7 @@ function takeUnsentIcons(): Record<string, string> {
 }
 
 async function snapshot() {
-	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected] = await Promise.all([
+	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState] = await Promise.all([
 		resolveSort(),
 		getFontSize(),
 		getFontFamily(),
@@ -372,6 +373,7 @@ async function snapshot() {
 		joplin.settings.value('showNotebookIcons'),
 		joplin.settings.value('showNoteCounts'),
 		selectedNoteId(),
+		syncView(),
 	]);
 	return {
 		sort,
@@ -380,7 +382,7 @@ async function snapshot() {
 		themeVars,
 		showIcons: !!showIcons,
 		showCounts: !!showCounts,
-		sync: await syncView(),
+		sync: syncState,
 		folders: Array.from(folders.values()),
 		icons: takeUnsentIcons(),
 		notes: Array.from(notes.values()),
@@ -397,9 +399,8 @@ async function pushTree() {
 
 // A note that was just created or moved is not in the cache until the next
 // refresh. Add it right away so the tree can show and follow it.
-async function ensureSelectedNoteKnown() {
+async function ensureSelectedNoteKnown(id: string) {
 	try {
-		const id = await selectedNoteId();
 		if (!id || notes.has(id)) return;
 		const note = await fetchNote(id);
 		if (!note) return;
@@ -411,9 +412,9 @@ async function ensureSelectedNoteKnown() {
 	}
 }
 
-async function pushSelected() {
+async function pushSelected(id: string) {
 	if (!panel) return;
-	await joplin.views.panels.postMessage(panel, { name: 'selected', id: await selectedNoteId() });
+	await joplin.views.panels.postMessage(panel, { name: 'selected', id });
 }
 
 // ---- rename and delete ------------------------------------------------------
@@ -620,9 +621,11 @@ async function applyEvents(): Promise<boolean> {
 		const old = notes.get(id);
 		if (!fresh) {
 			if (old) { notes.delete(id); changed = true; }
-		} else if (!old || !sameNote(old, fresh, sortField)) {
+		} else {
+			// Always keep the fresh copy (a later switch to a date sort needs the
+			// real times), but only redraw for changes the tree shows.
+			if (!old || !sameNote(old, fresh, sortField)) changed = true;
 			notes.set(id, fresh);
-			changed = true;
 		}
 	}
 	return changed;
@@ -793,7 +796,10 @@ joplin.plugins.register({
 				label: 'Expanded folders',
 			},
 		});
-		try { expanded = JSON.parse(await joplin.settings.value('expandedFolders')); } catch (_e) { expanded = []; }
+		try {
+			const saved = JSON.parse(await joplin.settings.value('expandedFolders'));
+			expanded = Array.isArray(saved) ? saved.filter((id: unknown) => typeof id === 'string') : [];
+		} catch (_e) { expanded = []; }
 
 		if (['joplin', 'sidebar'].includes(await joplin.settings.value('theme'))) await joplin.settings.setValue('theme', 'treePanel');
 		if (await joplin.settings.value('sortMode') === 'joplin') await joplin.settings.setValue('sortMode', 'name-asc');
@@ -809,6 +815,10 @@ joplin.plugins.register({
 			const h = JSON.parse(await joplin.settings.value('history'));
 			history.load(h.ids, h.index);
 		} catch (_e) { /* start with empty history */ }
+
+		// Take the event cursor before the panel's first full load, so changes made
+		// in between are not lost (the first poll would otherwise start later).
+		try { eventCursor = (await joplin.data.get(['events'], {})).cursor; } catch (_e) { /* first poll retries */ }
 
 		panel = await joplin.views.panels.create('treePanel');
 		await joplin.views.panels.setHtml(panel, '<div id="app"></div>');
@@ -831,7 +841,7 @@ joplin.plugins.register({
 				if (!sync.syncing) await joplin.commands.execute('synchronize');
 				return;
 			case 'openNote':
-				await joplin.commands.execute('openNote', msg.id);
+				if (typeof msg.id === 'string' && msg.id) await joplin.commands.execute('openNote', msg.id);
 				return;
 			case 'openFolder':
 				if (typeof msg.id === 'string' && folders.has(msg.id)) await joplin.commands.execute('openFolder', msg.id);
@@ -841,6 +851,7 @@ joplin.plugins.register({
 				if (typeof msg.id === 'string' && folders.has(msg.id)) await joplin.commands.execute('newFolder', msg.id);
 				return;
 			case 'newNoteIn':
+				if (typeof msg.id !== 'string' || !folders.has(msg.id)) return;
 				await joplin.commands.execute('openFolder', msg.id);
 				await joplin.commands.execute('newNote');
 				return;
@@ -890,11 +901,12 @@ joplin.plugins.register({
 				await joplin.settings.setValue('fontSize', Math.min(28, Math.max(9, Math.round(Number(msg.value) || 13))));
 				return;
 			case 'setSort':
+				if (!SORT_MODES[msg.mode]) return;
 				await joplin.settings.setValue('sortMode', msg.mode);
 				await pushTree();
 				return;
 			case 'setExpanded':
-				expanded = msg.expanded;
+				expanded = Array.isArray(msg.expanded) ? msg.expanded.filter((id: unknown) => typeof id === 'string') : [];
 				await joplin.settings.setValue('expandedFolders', JSON.stringify(expanded));
 				return;
 			}
@@ -972,8 +984,9 @@ joplin.plugins.register({
 
 		await joplin.workspace.onNoteSelectionChange(async () => {
 			scheduleRecord();
-			await ensureSelectedNoteKnown();
-			await pushSelected();
+			const id = await selectedNoteId();
+			await ensureSelectedNoteKnown(id);
+			await pushSelected(id);
 		});
 
 		await joplin.workspace.onSyncStart(async () => {

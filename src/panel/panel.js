@@ -17,7 +17,6 @@
 	let showIcons = true;
 	let showCounts = false;
 	let editing = ''; // id of the item being renamed
-	let needsRender = false;
 	let pendingReveal = ''; // selected note the tree did not know yet
 	let tree = null;
 	let counts = null; // note counts per notebook, rebuilt whenever the tree changes
@@ -482,7 +481,6 @@
 				tree = T.buildTree(state.folders, state.notes, state.sort); counts = null;
 				send({ name: 'rename', kind: item.kind, id: item.id, title });
 			}
-			needsRender = false;
 			render();
 		};
 		input.addEventListener('keydown', e => {
@@ -908,7 +906,7 @@
 	}
 
 	function render() {
-		if (editing) { needsRender = true; return; } // redrawn when the rename ends
+		if (editing) return; // the rename's finish() redraws
 		iconsOn = computeIconsOn();
 		const scrollTop = list.scrollTop;
 		const scrollLeft = list.scrollLeft;
