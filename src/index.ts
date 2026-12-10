@@ -534,11 +534,13 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 
 	let question: string;
 	if (items.length === 1 && folderItems.length) {
-		question = `Move the notebook "${folders.get(folderItems[0].id).title}" and everything in it (${contents.join(' and ')}) to the trash?`;
+		const title = folders.get(folderItems[0].id)?.title || 'Untitled';
+		question = `Move the notebook "${title}" and everything in it (${contents.join(' and ')}) to the trash?`;
 	} else if (items.length === 1) {
-		question = `Move the note "${notes.get(noteItems[0].id).title}" to the trash?`;
+		const title = notes.get(noteItems[0].id)?.title || 'Untitled';
+		question = `Move the note "${title}" to the trash?`;
 	} else {
-		const what = [];
+		const what: string[] = [];
 		if (noteItems.length) what.push(plural(noteItems.length, 'note'));
 		if (folderItems.length) what.push(plural(folderItems.length, 'notebook'));
 		question = `Move ${what.join(' and ')} to the trash?`;
@@ -597,7 +599,7 @@ async function applyEvents(): Promise<boolean> {
 	const noteChanged = new Set<string>();
 	let local = false;
 	for (;;) {
-		const r = await joplin.data.get(['events'], { cursor: eventCursor, fields: EVENT_FIELDS });
+		const r: any = await joplin.data.get(['events'], { cursor: eventCursor, fields: EVENT_FIELDS });
 		for (const e of r.items) {
 			if (e.item_type !== 1) continue;
 			noteChanged.add(e.item_id);
