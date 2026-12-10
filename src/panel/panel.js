@@ -10,7 +10,6 @@
 		['updated-asc', 'Modified time (old to new)'],
 		['created-desc', 'Created time (new to old)'],
 		['created-asc', 'Created time (old to new)'],
-		['joplin', 'Same as Joplin note list'],
 	];
 	let query = '';
 	let results = null; // ordered note ids from the search box, or null when search is off
@@ -57,6 +56,10 @@
 		move: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.2 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM6.5 9h4M9 7.2L10.8 9 9 10.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		link: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.1-2.1a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.4 8.9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		tag: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 3.5v3.6a1 1 0 0 0 .3.7l5.4 5.4a1 1 0 0 0 1.4 0l3.6-3.6a1 1 0 0 0 0-1.4L7.8 2.8a1 1 0 0 0-.7-.3H3.5a1 1 0 0 0-1 1z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><circle cx="5.3" cy="5.3" r="1" fill="currentColor"/></svg>',
+		syncSynced: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.6 3.3 3.3 0 0 1 .3 6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.2 9.3l1.4 1.4 2.4-2.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		syncPending: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.6 3.3 3.3 0 0 1 .3 6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 11V7.6M6.6 9L8 7.6 9.4 9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		syncError: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.6 3.3 3.3 0 0 1 .3 6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 7.2v2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="11" r=".7" fill="currentColor"/></svg>',
+		syncing: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M13 8a5 5 0 0 1-8.9 3.1M3 8a5 5 0 0 1 8.9-3.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M12.2 2.4v2.8H9.4M3.8 13.6v-2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		trash: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9L12 4M6.6 6.5v5M9.4 6.5v5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 	};
 
@@ -79,7 +82,7 @@
 		wheelTimer = setTimeout(() => send({ name: 'setFontSize', value: fontSize }), 250);
 	}, { passive: false });
 
-	// Applies color variables from the plugin; an empty set means "follow Joplin".
+	// Applies the color variables the plugin sends for the chosen theme.
 	let appliedThemeKeys = [];
 	function applyTheme(vars) {
 		const root = document.documentElement.style;
@@ -208,6 +211,29 @@
 		persistExpanded();
 		render();
 	}));
+	// Sync button, last on the toolbar: Joplin's own Synchronise command. The
+	// plugin decides the state; a running sync shows a spinning icon.
+	const SYNC_ICONS = { synced: ICON.syncSynced, pending: ICON.syncPending, error: ICON.syncError, syncing: ICON.syncing };
+	const syncBtn = iconButton('Synchronise', ICON.syncPending, () => send({ name: 'synchronize' }));
+	syncBtn.classList.add('ot-sync');
+	header.appendChild(syncBtn);
+	let syncIconShown = '';
+	function renderSync(s) {
+		syncBtn.style.display = s && s.visible ? '' : 'none';
+		if (!s || !s.visible) return;
+		const status = s.syncing ? 'syncing' : (SYNC_ICONS[s.status] ? s.status : 'pending');
+		if (status !== syncIconShown) { syncBtn.innerHTML = SYNC_ICONS[status]; syncIconShown = status; }
+		syncBtn.classList.toggle('ot-sync-error', status === 'error');
+		syncBtn.classList.toggle('ot-sync-pending', status === 'pending');
+		syncBtn.classList.toggle('ot-sync-running', status === 'syncing');
+		const label = s.syncing ? 'Synchronising…'
+			: status === 'synced' ? 'Everything is synchronised'
+				: status === 'error' ? 'The last synchronisation failed'
+					: 'Not synchronised';
+		const last = s.last ? new Date(s.last).toLocaleString() : 'unknown';
+		syncBtn.title = label + '\nLast successful sync: ' + last + (s.syncing ? '' : '\nClick to synchronise');
+	}
+	renderSync(null);
 	const searchBar = el('div', 'ot-searchwrap ot-searchbar');
 	const searchRow = el('div', 'ot-searchrow');
 	const searchIcon = el('span', 'ot-searchicon', ICON.search);
@@ -931,6 +957,7 @@
 		applyTheme(data.themeVars);
 		if (!state.nav) state.nav = { back: false, forward: false };
 		renderNav();
+		renderSync(data.sync);
 		expanded = new Set(data.expanded || []);
 		const sent = data.icons || {};
 		Object.keys(sent).forEach(id => icons.set(id, sent[id]));
@@ -979,6 +1006,8 @@
 			applyFontFamily(msg.value);
 		} else if (msg.name === 'fontSize') {
 			applyFontSize(msg.value);
+		} else if (msg.name === 'sync') {
+			renderSync(msg.sync);
 		} else if (msg.name === 'nav') {
 			state.nav = msg.nav;
 			renderNav();

@@ -30,15 +30,23 @@
 			"label": "Notebooks and notes in one tree"
 		},
 		{
-			"src": "screenshots/Tree Panel with icons.png",
+			"src": "screenshots/Tree Panel - Icons Option.png",
 			"label": "Notebook icons"
 		},
 		{
-			"src": "screenshots/Tree Panel actions.png",
+			"src": "screenshots/Tree Panel - Actions.png",
 			"label": "Context menu actions"
 		},
 		{
-			"src": "screenshots/Options.png",
+			"src": "screenshots/Tree Panel - Sync.png",
+			"label": "Synchronisation button: everything synchronised"
+		},
+		{
+			"src": "screenshots/Tree Panel - No Sync.png",
+			"label": "Synchronisation button: changes not synchronised yet"
+		},
+		{
+			"src": "screenshots/Tree Panel - Options.png",
 			"label": "Plugin options"
 		}
 	],

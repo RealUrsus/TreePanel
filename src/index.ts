@@ -128,6 +128,7 @@ async function loadFolders(): Promise<boolean> {
 	const rows: Folder[] = await fetchAll(['folders'], FOLDER_FIELDS);
 	const sig = rows.map(f => `${f.id}:${f.parent_id}:${f.updated_time}`).sort().join('|');
 	if (sig === folderSig) return false;
+	if (folderSig) noteLocalChange(); // '' is the first load, not a change
 	folderSig = sig;
 	folders.clear();
 	for (const f of rows) folders.set(f.id, f);
@@ -172,6 +173,81 @@ async function fetchNote(id: string): Promise<Note | null> {
 	return note as Note;
 }
 
+// ---- sync button -------------------------------------------------------------
+//
+// Joplin does not tell plugins whether everything is synced, so the plugin works
+// it out itself: a change made outside a sync means "not synced" until the next
+// sync succeeds. Covered: notes (events API) and notebooks (folder polling).
+// Tags and attachments are not seen. A running sync also shows as "not synced".
+
+// ItemChange.source in Joplin: 2 means sync, and decryption uses the same id.
+const ITEM_CHANGE_SOURCE_SYNC = 2;
+// GET events leaves `source` out unless asked for.
+const EVENT_FIELDS = ['id', 'item_type', 'item_id', 'type', 'created_time', 'source'];
+// Changes read this long after a sync ends are taken as pulled by it.
+const SYNC_SETTLE_MS = 2 * POLL_MS + 1000;
+
+const sync = {
+	syncing: false,
+	startedAt: 0, // start of the running or latest sync
+	settleUntil: 0,
+	last: 0, // end of the last successful sync (saved)
+	error: false, // the latest sync failed (saved)
+	pending: false, // local changes since the last successful sync (saved)
+};
+let syncSent = ''; // what the panel was last told
+
+const syncAbsorbing = () => sync.syncing || Date.now() < sync.settleUntil;
+
+async function saveSyncState() {
+	await joplin.settings.setValue('syncState', JSON.stringify({ last: sync.last, error: sync.error, pending: sync.pending }));
+}
+
+async function syncView() {
+	const [show, target] = await Promise.all([
+		joplin.settings.value('showSyncButton'),
+		joplin.settings.globalValue('sync.target'),
+	]);
+	// A running sync shows as "not synced"; a plugin that never saw a
+	// successful sync does not know, so it says "not synced" too.
+	let status = 'synced';
+	if (sync.syncing) status = 'pending';
+	else if (sync.error) status = 'error';
+	else if (sync.pending || !sync.last) status = 'pending';
+	return { visible: !!show && Number(target) > 0, status, syncing: sync.syncing, last: sync.last };
+}
+
+// Sends the button state to the panel if it changed.
+async function pushSync() {
+	if (!panel) return;
+	const view = await syncView();
+	const key = JSON.stringify(view);
+	if (key === syncSent) return;
+	syncSent = key;
+	await joplin.views.panels.postMessage(panel, { name: 'sync', sync: view });
+}
+
+function markPending() {
+	if (sync.pending) return;
+	sync.pending = true;
+	saveSyncState().catch(() => {});
+}
+
+// A notebook change was found. Outside a sync, the user made it.
+function noteLocalChange() {
+	if (!syncAbsorbing()) markPending();
+}
+
+// Whether a note event comes from the user rather than from a sync.
+function isLocalEvent(e: any): boolean {
+	if (typeof e.source === 'number') {
+		if (e.source === ITEM_CHANGE_SOURCE_SYNC) return false;
+		// Made before the latest sync started: that sync sent it.
+		return !(typeof e.created_time === 'number' && e.created_time < sync.startedAt);
+	}
+	return !syncAbsorbing();
+}
+
 async function selectedNoteId(): Promise<string> {
 	const n = await joplin.workspace.selectedNote();
 	return n ? n.id : '';
@@ -186,15 +262,9 @@ const SORT_MODES: Record<string, { field: string; desc: boolean }> = {
 	'created-asc': { field: 'created', desc: false },
 };
 
-// 'joplin' mode follows the note sort order chosen in Joplin's own settings.
 async function resolveSort() {
 	let mode: string = await joplin.settings.value('sortMode');
-	if (mode === 'joplin') {
-		const [field, reverse] = await joplin.settings.globalValues(['notes.sortOrder.field', 'notes.sortOrder.reverse']);
-		const f = String(field || '');
-		return { mode, field: f === 'title' ? 'name' : (f.includes('created') ? 'created' : 'updated'), desc: !!reverse };
-	}
-	if (!SORT_MODES[mode]) mode = 'name-asc';
+	if (!SORT_MODES[mode]) mode = 'name-asc'; // also the removed 'joplin' mode
 	return { mode, ...SORT_MODES[mode] };
 }
 
@@ -248,22 +318,20 @@ function cleanColor(value: unknown): string {
 	return '';
 }
 
-// CSS variables for the panel's colors. Empty means "follow Joplin's own theme".
+// CSS variables for the panel's colors.
 // A custom text or background color is applied on top of the chosen theme, and
 // the secondary colors (faded text, divider, selection, hover) are derived from it.
 async function getThemeVars(): Promise<Record<string, string>> {
-	const stored = await joplin.settings.value('theme');
-	const mode = stored === 'sidebar' ? 'treePanel' : stored; // 'sidebar' was this theme's old name
-	const base = THEMES[mode];
-	const sidebar = mode === 'treePanel'; // the colors of Joplin's own sidebar
+	const base = THEMES[await joplin.settings.value('theme')];
+	// No fixed palette: the Tree Panel theme, the colors of Joplin's own sidebar.
+	// Unknown values (the old 'sidebar' and the removed 'joplin') get it too.
 	const customText = cleanColor(await joplin.settings.value('textColor'));
 	const customBg = cleanColor(await joplin.settings.value('backgroundColor'));
-	if (!base && !sidebar && !customText && !customBg) return {};
 
-	// When following Joplin, the real theme colors are only known to the panel,
-	// so they are referenced through CSS variables there.
-	const defaultBg = sidebar ? 'var(--joplin-background-color2, var(--joplin-background-color))' : 'var(--joplin-background-color)';
-	const defaultText = sidebar ? 'var(--joplin-color2, var(--joplin-color))' : 'var(--joplin-color)';
+	// The real Joplin theme colors are only known to the panel, so they are
+	// referenced through CSS variables there.
+	const defaultBg = 'var(--joplin-background-color2, var(--joplin-background-color))';
+	const defaultText = 'var(--joplin-color2, var(--joplin-color))';
 	const bg = customBg || (base ? base.bg : defaultBg);
 	const text = customText || (base ? base.text : defaultText);
 	const custom = !!(customText || customBg);
@@ -272,13 +340,12 @@ async function getThemeVars(): Promise<Record<string, string>> {
 	const vars: Record<string, string> = {
 		'--joplin-color-faded': base && !custom ? base.faded : mix(65, bg),
 		'--joplin-divider-color': base && !custom ? base.divider : mix(18, bg),
-		'--joplin-selected-color': base && !custom ? base.selected : (sidebar && !custom ? 'var(--joplin-selected-color2, var(--joplin-selected-color))' : mix(20, bg)),
+		'--joplin-selected-color': custom ? mix(20, bg) : (base ? base.selected : 'var(--joplin-selected-color2, var(--joplin-selected-color))'),
 		'--joplin-background-color-hover3': mix(10, 'transparent'),
 		'--joplin-background-color3': mix(6, 'transparent'),
 	};
-	// Never assign a variable from itself (that would make it invalid).
-	if (customBg || base || sidebar) vars['--joplin-background-color'] = bg;
-	if (customText || base || sidebar) vars['--joplin-color'] = text;
+	vars['--joplin-background-color'] = bg;
+	vars['--joplin-color'] = text;
 	return vars;
 }
 
@@ -313,6 +380,7 @@ async function snapshot() {
 		themeVars,
 		showIcons: !!showIcons,
 		showCounts: !!showCounts,
+		sync: await syncView(),
 		folders: Array.from(folders.values()),
 		icons: takeUnsentIcons(),
 		notes: Array.from(notes.values()),
@@ -526,14 +594,18 @@ async function applyEvents(): Promise<boolean> {
 	}
 
 	const noteChanged = new Set<string>();
+	let local = false;
 	for (;;) {
-		const r = await joplin.data.get(['events'], { cursor: eventCursor });
+		const r = await joplin.data.get(['events'], { cursor: eventCursor, fields: EVENT_FIELDS });
 		for (const e of r.items) {
-			if (e.item_type === 1) noteChanged.add(e.item_id);
+			if (e.item_type !== 1) continue;
+			noteChanged.add(e.item_id);
+			if (!local && isLocalEvent(e)) local = true;
 		}
 		eventCursor = r.cursor;
 		if (!r.has_more) break;
 	}
+	if (local) markPending();
 	if (!noteChanged.size) return changed;
 
 	const sortField = (await resolveSort()).field;
@@ -599,7 +671,6 @@ joplin.plugins.register({
 				description: 'Tree Panel is this plugin\'s own default look. The other choices are Joplin\'s built-in themes.',
 				options: {
 					treePanel: 'Tree Panel',
-					joplin: 'Same as Joplin',
 					light: 'Light',
 					dark: 'Dark',
 					oledDark: 'OLED Dark',
@@ -683,6 +754,20 @@ joplin.plugins.register({
 				maximum: 28,
 				step: 1,
 			},
+			showSyncButton: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: 'Show sync button',
+				description: 'Shows a Synchronise button at the right end of the toolbar. Its icon shows whether everything is synchronised. It is hidden when synchronisation is not set up in Joplin.',
+			},
+			syncState: {
+				value: '{}',
+				type: SettingItemType.String,
+				public: false,
+				label: 'Sync button state',
+			},
 			setupDone: {
 				value: false,
 				type: SettingItemType.Bool,
@@ -710,6 +795,16 @@ joplin.plugins.register({
 		});
 		try { expanded = JSON.parse(await joplin.settings.value('expandedFolders')); } catch (_e) { expanded = []; }
 
+		if (['joplin', 'sidebar'].includes(await joplin.settings.value('theme'))) await joplin.settings.setValue('theme', 'treePanel');
+		if (await joplin.settings.value('sortMode') === 'joplin') await joplin.settings.setValue('sortMode', 'name-asc');
+
+		try {
+			const st = JSON.parse(await joplin.settings.value('syncState'));
+			sync.last = Number(st.last) || 0;
+			sync.error = !!st.error;
+			sync.pending = !!st.pending;
+		} catch (_e) { /* unknown until the next sync */ }
+
 		try {
 			const h = JSON.parse(await joplin.settings.value('history'));
 			history.load(h.ids, h.index);
@@ -723,11 +818,18 @@ joplin.plugins.register({
 
 		await joplin.views.panels.onMessage(panel, async (msg: any) => {
 			switch (msg.name) {
-			case 'getTree':
+			case 'getTree': {
 				// A (re)loaded panel has no icons yet: send all of them.
 				unsentIcons = new Set(icons.keys());
 				await loadAll();
-				return await snapshot();
+				const data = await snapshot();
+				syncSent = JSON.stringify(data.sync);
+				return data;
+			}
+			case 'synchronize':
+				// Joplin's own command, as its sidebar button. Ignored while a sync runs.
+				if (!sync.syncing) await joplin.commands.execute('synchronize');
+				return;
 			case 'openNote':
 				await joplin.commands.execute('openNote', msg.id);
 				return;
@@ -862,6 +964,7 @@ joplin.plugins.register({
 			if (['theme', 'textColor', 'backgroundColor'].some(k => event.keys.includes(k))) {
 				await joplin.views.panels.postMessage(panel, { name: 'theme', vars: await getThemeVars() });
 			}
+			if (event.keys.includes('showSyncButton')) await pushSync();
 			if (event.keys.includes('fontFamily') || event.keys.includes('customFontFamily')) {
 				await joplin.views.panels.postMessage(panel, { name: 'fontFamily', value: await getFontFamily() });
 			}
@@ -873,6 +976,23 @@ joplin.plugins.register({
 			await pushSelected();
 		});
 
+		await joplin.workspace.onSyncStart(async () => {
+			sync.syncing = true;
+			sync.startedAt = Date.now();
+			await pushSync();
+		});
+		await joplin.workspace.onSyncComplete(async (event: { withErrors: boolean }) => {
+			sync.syncing = false;
+			sync.settleUntil = Date.now() + SYNC_SETTLE_MS;
+			sync.error = !!event.withErrors;
+			if (!sync.error) {
+				sync.pending = false;
+				sync.last = Date.now();
+			}
+			await saveSyncState();
+			await pushSync();
+		});
+
 		restoreLastNote(); // runs in the background
 
 		let busy = false;
@@ -881,6 +1001,7 @@ joplin.plugins.register({
 			busy = true;
 			try {
 				if (await applyEvents()) await pushTree();
+				await pushSync(); // also catches sync being set up or turned off in Joplin
 			} catch (e) {
 				console.warn('tree-panel: poll failed', e);
 			} finally {
