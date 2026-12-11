@@ -9,7 +9,6 @@ An Obsidian-like file explorer for Joplin. Notebooks and notes appear in one col
 > **New in 1.1.0:**
 > - [Recent](#recent) at the top of the tree: your most recently modified notes, newest first, like Joplin's "All notes" sorted by modified time. Choose how many (10, 25, 50, 100 or all) or turn it off in the options. Collapse all and Expand all now include Recent and the Trash.
 > - More in the [right-click menu](#right-click-menu): Duplicate, Switch between note and to-do, Open in new window, Toggle external editing, Copy external link, Export, and Edit notebook (title and icon). Duplicate, Switch, Export and Copy links also work on a multiselection.
-> - [To-do options](#to-dos): show or hide completed to-dos, and list uncompleted to-dos first.
 > - Notes and notebooks that are not decrypted yet show a lock and "Encrypted" instead of "Untitled", and update once decryption finishes.
 >
 > **New in 1.0.4:** Joplin's Trash at the bottom of the tree, full keyboard navigation, a New to-do button, Note properties in the right-click menu, and a red marker next to the [synchronisation button](#synchronisation-button) when a synchronisation finds conflicts.
@@ -17,7 +16,6 @@ An Obsidian-like file explorer for Joplin. Notebooks and notes appear in one col
 ## Like Obsidian's file explorer
 
 If you have used Obsidian, you already know how this works:
-
 - Notebooks are folders and notes are files, all in one tree with indent guides
 - Click a notebook to open it; the arrow expands and collapses it
 - The open note is highlighted, and the notebooks above it open automatically
@@ -52,31 +50,11 @@ Right-click a note or notebook for the same actions as in Joplin's sidebar and n
 | --- | --- |
 | ![Note actions](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Note%20Actions.png) | ![Notebook actions](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Notebook%20Actions.png) |
 
-| On a note | On a notebook |
-| --- | --- |
-| Open in new window | New note, New to-do, New sub-notebook |
-| Toggle external editing | Edit notebook (title and icon) |
-| Rename, Move to notebook | Rename, Move to notebook |
-| Duplicate, Switch to to-do / Switch to note | Export |
-| Edit tags | Delete |
-| Copy Markdown link, Copy external link | |
-| Export, Note properties | |
-| Delete | |
-
 - **Export** opens a list of formats. Notes: PDF, Markdown, Markdown + Front Matter, HTML or RAW. Notebooks (with their sub-notebooks): JEX, Markdown, Markdown + Front Matter, HTML or RAW. You then choose the folder to export to. A JEX file is named after the notebook, and an existing file is never overwritten.
 - **Copy external link** copies a `joplin://` link that opens the note from another application.
 - **Toggle external editing** opens the note in the external editor set in Joplin's options, or stops editing it there.
 - With several items selected (Ctrl/Cmd+click or Shift+click), the menu offers Duplicate, Switch between note and to-do, Edit tags, Copy links, Export, Move and Delete for all of them.
 - Items in the Trash have their own menu: Restore and Delete permanently.
-
-## To-dos
-
-Two options, in the sort menu on the toolbar and in Tools > Options > Tree Panel, work like the ones in Joplin's View menu:
-
-- **Show completed to-dos**: turn it off to hide to-dos that are done, in the tree, in Recent and in the note counts. Search results and the Trash still show them.
-- **Uncompleted to-dos on top**: lists the to-dos that are not done first in each notebook, in the chosen sort order, then the other notes. Recent always stays in order of modification.
-
-Both are on by default, as in Joplin.
 
 ## Synchronisation button
 
@@ -142,9 +120,6 @@ Commands (assignable in Keyboard Shortcuts):
 
 - Joplin does not let plugins move panels, so the one-time drag to the left is manual.
 - Notebooks always sort by name. Date sorting applies to notes only.
-- Single notes can't be exported as JEX: Joplin's export command for notes always writes to a folder. Export the notebook, or use File > Export all.
-- Publish and Share (Joplin Cloud) are not in the menu yet. Use Joplin's note list or sidebar for them.
-- Plugins can't tell whether a note is in a read-only shared notebook. Joplin refuses changes to such notes, and the plugin shows its error.
 - Desktop only.
 
 ## Development
