@@ -6,7 +6,7 @@ An Obsidian-like file explorer for Joplin. Notebooks and notes appear in one col
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
-> **New: synchronisation button with its own look.** Synchronise straight from the tree. The icon shows at a glance whether everything is synchronised, so you no longer need Joplin's sidebar for that either. [See below](#synchronisation-button).
+> **New in 1.0.4:** Joplin's Trash at the bottom of the tree, full keyboard navigation, a New to-do button, Note properties in the right-click menu, and a red marker next to the [synchronisation button](#synchronisation-button) when a synchronisation finds conflicts.
 
 ## Like Obsidian's file explorer
 
@@ -26,7 +26,7 @@ Joplin normally uses three columns. Tree Panel needs only one:
 | --- | --- |
 | Sidebar · Note list · Editor | Tree · Editor |
 
-With Joplin's default layout the editor gains about 500 px. The tree has everything you would otherwise open those columns for: search, sort, new note, new notebook and synchronisation.
+With Joplin's default layout the editor gains about 500 px. The tree has everything you would otherwise open those columns for: search, sort, new note, new to-do, new notebook, the Trash and synchronisation.
 
 ## Synchronisation button
 
@@ -37,24 +37,29 @@ The button at the right end of the toolbar works like the one in Joplin's sideba
 | Icon | Meaning |
 | --- | --- |
 | Cloud with a check mark | Everything is synchronised |
-| Amber cloud with an arrow | There are changes that have not been sent yet |
+| Blue cloud with an arrow | There are changes that have not been sent yet |
 | Spinning arrows | Synchronising now |
 | Red cloud with "!" | The last synchronisation failed |
 
 Hover it to see when the last successful synchronisation finished. The button is hidden when synchronisation is not set up, and you can turn it off in the options.
+
+When a synchronisation finds **conflicts**, a red icon with broken arrows appears just before the button. Hover it to see which notes changed on two devices and which attachments conflict, with what to do about them. Click it to open the first one. It disappears once every conflict is resolved.
 
 ## Features
 
 **Find**
 - Filter box: narrows the tree by title as you type and highlights the match
 - Search box: searches the text of all notes, with Joplin's search syntax (Ctrl/Cmd+F in the panel)
-- Sort notes by name, modified time or created time, in either direction
+- Sort notes by title, modified time or created time, in either direction
 
 **Organize**
-- Right-click for New note, New sub-notebook, Rename, Move to notebook, Edit tags, Copy Markdown link and Delete
+- Toolbar buttons for New note, New to-do and New notebook
+- Right-click for New note, New to-do, New sub-notebook, Rename, Move to notebook, Edit tags, Copy Markdown link, Note properties and Delete
 - Select several items with Ctrl+click or Shift+click (Cmd on macOS) and act on all of them
+- Keyboard navigation: click the tree (or press ↓ in the filter or search box), then ↑/↓ and Home/End to move and open, ←/→ to collapse and expand, Enter to open a note in the editor, F2 to rename, Delete to move to the Trash, Shift+↑/↓ and Ctrl/Cmd+A to select
 - Drop a notebook on the toolbar to make it top level; drag a note into the editor to insert a link to it
 - Delete always asks first and moves items to Joplin's Trash
+- Trash at the bottom of the tree, as in Joplin's sidebar: open trashed notes, restore them, delete them permanently, or empty the Trash (right-click; Delete in the Trash also deletes permanently, after a confirmation). Drop items on it to delete them. It can be turned off in the options
 
 **Appearance**
 - Original themes from Joplin (Light, Dark, OLED Dark, Solarized, Dracula, Nord, Aritim Dark) and the new Tree Panel theme (default), plus custom text and background colors

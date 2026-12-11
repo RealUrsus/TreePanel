@@ -90,6 +90,7 @@ mark {
 	overflow: auto;
 	padding: 0 6px 12px;
 }
+.ot-list:focus { outline: none; }
 .ot-tree { min-width: max-content; }
 
 .ot-row {
@@ -170,11 +171,13 @@ mark {
 }
 
 .ot-iconbtn:disabled { opacity: 0.3; cursor: default; background: transparent; }
-.ot-sync-pending, .ot-sync-pending:hover { color: var(--joplin-color-warn, #d9a400); }
+.ot-sync-pending, .ot-sync-pending:hover { color: #3b8eea; } /* not synchronised: blue */
 .ot-sync-running svg { animation: ot-spin 1s linear infinite; }
 @keyframes ot-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ot-sync-running svg { animation-duration: 3s; } }
 .ot-sync-error, .ot-sync-error:hover { color: var(--joplin-color-error, #e5534b); }
+/* Synchronisation conflicts: separate red marker before the sync button */
+.ot-sync-conflict, .ot-sync-conflict:hover { color: var(--joplin-color-error, #e5534b); }
 
 /* Scale icons with the font size */
 .ot-iconbtn svg { width: 1.2em; height: 1.2em; }
@@ -223,6 +226,9 @@ mark {
 .ot-foldericon img { width: 100%; height: 100%; object-fit: contain; }
 .ot-defaulticon { color: var(--joplin-color-faded, #888); }
 .ot-defaulticon svg { width: 1.1em; height: 1.1em; }
+/* Trash node: always last, always with its icon (shown even when notebook icons are off) */
+.ot-trashicon { color: var(--joplin-color-faded, #888); }
+.ot-trashicon svg { width: 1.1em; height: 1.1em; }
 
 /* Right-click menu, rename box */
 .ot-ctxmenu { right: auto; left: 0; top: 0; min-width: 11em; z-index: 100; }
@@ -272,6 +278,8 @@ mark {
 .ot-multi, .ot-result.ot-multi { background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25)); }
 .ot-note.ot-multi .ot-label { color: var(--joplin-color, #fff); }
 .ot-folder.ot-multi .ot-count { background: var(--joplin-selected-color, #3a3a3a); }
+/* Keyboard cursor: shown only while the list has focus and keys were used */
+.ot-list.ot-keyboard:focus .ot-cursor { box-shadow: inset 0 0 0 1px var(--joplin-color-hover, #7f6df2); }
 .ot-ctxtitle { padding: 4px 10px 2px; font-size: 0.85em; color: var(--joplin-color-faded, #999); }
 
 /* Drag and drop: the rows being dragged, the notebook a drop would go into,

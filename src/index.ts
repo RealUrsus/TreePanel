@@ -11,11 +11,25 @@ const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time'];
 // Extra fields needed when a single note is fetched by id. Joplin's list
 // endpoints leave out trashed and conflict notes, but GET notes/:id returns
 // them, so those must be filtered here.
-const ONE_NOTE_FIELDS = [...NOTE_FIELDS, 'deleted_time', 'is_conflict'];
+const ONE_NOTE_FIELDS = [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id'];
 const POLL_MS = 2000;
 
 const folders = new Map<string, Folder>();
 const notes = new Map<string, Note>();
+// Joplin's Trash: items with deleted_time set. The list endpoints return them
+// only with include_deleted=1. Shown under the Trash node at the bottom of the
+// tree, never mixed with the notebooks above.
+const trashFolders = new Map<string, Folder>();
+const trashNotes = new Map<string, Note>();
+// Synchronisation conflicts, for the conflict icon next to the sync button.
+// Joplin keeps the local version of a conflicting note as a copy with
+// is_conflict = 1 (shown in its virtual "Conflicts" folder; the list endpoints
+// return them only with include_conflicts=1). Trashed copies are left out.
+interface ConflictNote { id: string; title: string; parent_id: string; original: string; }
+const conflictNotes = new Map<string, ConflictNote>();
+// An attachment conflict is a normal note that Joplin creates in a top-level
+// notebook with this (English) title: Resource.createConflictResourceNote().
+const ATTACHMENT_CONFLICTS_FOLDER = 'Conflicts (attachments)';
 let expanded: string[] = [];
 let panel: string;
 let eventCursor: string | undefined;
@@ -93,10 +107,10 @@ async function navigate(delta: number) {
 	if (id) await joplin.commands.execute('openNote', id);
 }
 
-async function fetchAll(path: string[], fields: string[]): Promise<any[]> {
+async function fetchAll(path: string[], fields: string[], extra: Record<string, unknown> = {}): Promise<any[]> {
 	const out: any[] = [];
 	for (let page = 1; ; page++) {
-		const r = await joplin.data.get(path, { fields, page, limit: 100 });
+		const r = await joplin.data.get(path, { ...extra, fields, page, limit: 100 });
 		out.push(...r.items);
 		if (!r.has_more) break;
 	}
@@ -125,13 +139,18 @@ let folderSig: string | null = null; // null until the first load
 
 // Reloads the folders if they changed. Returns true if they did.
 async function loadFolders(): Promise<boolean> {
-	const rows: Folder[] = await fetchAll(['folders'], FOLDER_FIELDS);
-	const sig = rows.map(f => `${f.id}:${f.parent_id}:${f.updated_time}`).sort().join('|');
+	// Trashed notebooks come too (include_deleted), so trashing and restoring change the signature.
+	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time'], { include_deleted: 1 });
+	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}`).sort().join('|');
 	if (sig === folderSig) return false;
 	if (folderSig !== null) noteLocalChange(); // the first load is not a change
 	folderSig = sig;
+	const strip = (f: any): Folder => ({ id: f.id, title: f.title, parent_id: f.parent_id, updated_time: f.updated_time });
+	const rows: Folder[] = all.filter(f => !f.deleted_time).map(strip);
 	folders.clear();
 	for (const f of rows) folders.set(f.id, f);
+	trashFolders.clear();
+	for (const f of all) if (f.deleted_time) trashFolders.set(f.id, strip(f));
 	for (const id of Array.from(icons.keys())) if (!folders.has(id)) icons.delete(id);
 
 	const stale = rows.filter(f => { const c = icons.get(f.id); return !c || c.time !== f.updated_time; });
@@ -155,24 +174,53 @@ async function loadFolders(): Promise<boolean> {
 async function loadAll() {
 	await loadFolders();
 	// Fetch first, then swap: a tree pushed meanwhile must not see an empty cache.
-	const rows: Note[] = await fetchAll(['notes'], NOTE_FIELDS);
+	// One pass for the tree, the Trash and the conflicts: include_deleted adds
+	// the trashed notes, include_conflicts the conflict copies.
+	const rows: any[] = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id'], { include_deleted: 1, include_conflicts: 1 });
 	notes.clear();
-	for (const n of rows) notes.set(n.id, n);
+	trashNotes.clear();
+	conflictNotes.clear();
+	for (const n of rows) {
+		if (n.is_conflict) {
+			if (!n.deleted_time) conflictNotes.set(n.id, pickConflict(n));
+		} else {
+			(n.deleted_time ? trashNotes : notes).set(n.id, pickNote(n));
+		}
+	}
 }
 
-// Loads one note by id. Returns null if it does not exist, is in the trash,
-// or is a conflict copy (none of which the tree shows).
-async function fetchNote(id: string): Promise<Note | null> {
+function pickConflict(n: any): ConflictNote {
+	return { id: n.id, title: n.title || '', parent_id: n.parent_id || '', original: n.conflict_original_id || '' };
+}
+
+function pickNote(n: any): Note {
+	const note: any = {};
+	for (const f of NOTE_FIELDS) note[f] = n[f];
+	return note as Note;
+}
+
+// Loads one note by id: { note, trashed }, or null if it does not exist or is
+// a conflict copy. GET notes/:id returns trashed notes like any other, so
+// callers must look at `trashed` (see fetchNote for the tree).
+async function fetchNoteState(id: string): Promise<{ note: Note; trashed: boolean } | null> {
 	let n: any;
 	try {
 		n = await joplin.data.get(['notes', id], { fields: ONE_NOTE_FIELDS });
 	} catch (_e) {
+		conflictNotes.delete(id);
 		return null;
 	}
-	if (!n || n.deleted_time || n.is_conflict) return null;
-	const note: any = {};
-	for (const f of NOTE_FIELDS) note[f] = n[f];
-	return note as Note;
+	// Conflict copies are tracked apart (conflict icon), never in the tree.
+	if (n && n.is_conflict && !n.deleted_time) conflictNotes.set(id, pickConflict(n)); else conflictNotes.delete(id);
+	if (!n || n.is_conflict) return null;
+	return { note: pickNote(n), trashed: !!n.deleted_time };
+}
+
+// Loads one note for the tree. Returns null if it does not exist, is in the
+// trash, or is a conflict copy.
+async function fetchNote(id: string): Promise<Note | null> {
+	const r = await fetchNoteState(id);
+	return r && !r.trashed ? r.note : null;
 }
 
 // ---- sync button -------------------------------------------------------------
@@ -216,7 +264,32 @@ async function syncView() {
 	if (sync.syncing) status = 'pending';
 	else if (sync.error) status = 'error';
 	else if (sync.pending || !sync.last) status = 'pending';
-	return { visible: !!show && Number(target) > 0, status, syncing: sync.syncing, last: sync.last };
+	return { visible: !!show && Number(target) > 0, status, syncing: sync.syncing, last: sync.last, conflicts: conflictsView() };
+}
+
+// What the conflict icon shows: note conflicts (copies with is_conflict) and
+// attachment conflicts (notes in Joplin's "Conflicts (attachments)" notebook),
+// each with the notebook it belongs to. At most CONFLICT_LIST of each are
+// listed; the counts are always complete.
+const CONFLICT_LIST = 10;
+function conflictsView() {
+	const folderTitle = (id: string) => folders.get(id)?.title || '';
+	const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title);
+	const noteList = Array.from(conflictNotes.values()).sort(byTitle);
+	const attachmentFolders = new Set(Array.from(folders.values()).filter(f => !f.parent_id && f.title === ATTACHMENT_CONFLICTS_FOLDER).map(f => f.id));
+	const attachmentList = Array.from(notes.values()).filter(n => attachmentFolders.has(n.parent_id)).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+	return {
+		notes: noteList.length,
+		attachments: attachmentList.length,
+		noteItems: noteList.slice(0, CONFLICT_LIST).map(c => ({
+			id: c.id,
+			title: c.title,
+			// The original note's notebook when it still exists, else the copy's own.
+			folder: folderTitle(notes.get(c.original)?.parent_id || c.parent_id),
+			hasOriginal: notes.has(c.original),
+		})),
+		attachmentItems: attachmentList.slice(0, CONFLICT_LIST).map(n => ({ id: n.id, title: n.title || '' })),
+	};
 }
 
 // Sends the button state to the panel if it changed.
@@ -365,7 +438,7 @@ function takeUnsentIcons(): Record<string, string> {
 }
 
 async function snapshot() {
-	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState] = await Promise.all([
+	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState, showTrash] = await Promise.all([
 		resolveSort(),
 		getFontSize(),
 		getFontFamily(),
@@ -374,6 +447,7 @@ async function snapshot() {
 		joplin.settings.value('showNoteCounts'),
 		selectedNoteId(),
 		syncView(),
+		joplin.settings.value('showTrash'),
 	]);
 	return {
 		sort,
@@ -386,6 +460,7 @@ async function snapshot() {
 		folders: Array.from(folders.values()),
 		icons: takeUnsentIcons(),
 		notes: Array.from(notes.values()),
+		trash: showTrash ? { folders: Array.from(trashFolders.values()), notes: Array.from(trashNotes.values()) } : null,
 		expanded,
 		selected,
 		nav: history.state(),
@@ -560,11 +635,14 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 				continue;
 			}
 			deleted++;
+			// Shown in the Trash at once; the next poll confirms it.
 			if (kind === 'folder') {
 				const ids = new Set(folderAndDescendants(id));
-				for (const n of Array.from(notes.values())) if (ids.has(n.parent_id)) notes.delete(n.id);
-				ids.forEach(f => folders.delete(f));
+				for (const n of Array.from(notes.values())) if (ids.has(n.parent_id)) { notes.delete(n.id); trashNotes.set(n.id, n); }
+				ids.forEach(f => { const folder = folders.get(f); if (folder) trashFolders.set(f, folder); folders.delete(f); });
 			} else {
+				const note = notes.get(id);
+				if (note) trashNotes.set(id, note);
 				notes.delete(id);
 			}
 		}
@@ -572,6 +650,102 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 		await pushTree();
 	}
 	return deleted;
+}
+
+// ---- Trash ----------------------------------------------------------------------
+//
+// Restore and permanent delete use Joplin's own commands where it has them
+// (restoreNote, restoreFolder, permanentlyDeleteNote, emptyTrash: the last two
+// ask for confirmation themselves). Joplin has no command to delete a notebook
+// for good, so that one is asked here and done through the data API
+// (DELETE ?permanent=1), as is a mixed list (one question for everything).
+
+// The valid trashed items of a list sent by the panel, leaving out items inside
+// a listed trashed notebook (they go with it).
+function toTrashItems(raw: unknown): ItemRef[] {
+	const all = toItems(raw).filter(i => (i.kind === 'folder' ? trashFolders : trashNotes).has(i.id));
+	const listed = new Set(all.filter(i => i.kind === 'folder').map(i => i.id));
+	const insideListed = (folderId: string) => {
+		const seen = new Set<string>();
+		for (let id = folderId; id && !seen.has(id); id = trashFolders.get(id)?.parent_id || '') {
+			if (listed.has(id)) return true;
+			seen.add(id);
+		}
+		return false;
+	};
+	const seen = new Set<string>();
+	return all.filter(i => {
+		const key = i.kind + ':' + i.id;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		const item = i.kind === 'folder' ? trashFolders.get(i.id) : trashNotes.get(i.id);
+		return !insideListed(item?.parent_id || '');
+	});
+}
+
+// Reloads everything after a Trash action: restoring or deleting moves many
+// items at once (a notebook takes its contents along).
+async function reloadAfterTrash() {
+	await loadAll();
+	await pushTree();
+}
+
+async function restoreItems(raw: unknown) {
+	const items = toTrashItems(raw);
+	const noteIds = items.filter(i => i.kind === 'note').map(i => i.id);
+	const folderIds = items.filter(i => i.kind === 'folder').map(i => i.id);
+	try {
+		// Joplin puts items whose notebook is gone into "Restored items".
+		if (folderIds.length) await joplin.commands.execute('restoreFolder', folderIds);
+		if (noteIds.length) await joplin.commands.execute('restoreNote', noteIds);
+	} catch (e) {
+		console.warn('tree-panel: restore failed', e);
+	} finally {
+		await reloadAfterTrash();
+	}
+}
+
+async function deletePermanently(raw: unknown) {
+	const items = toTrashItems(raw);
+	if (!items.length) return;
+	const noteItems = items.filter(i => i.kind === 'note');
+	const folderItems = items.filter(i => i.kind === 'folder');
+	try {
+		if (!folderItems.length) {
+			await joplin.commands.execute('permanentlyDeleteNote', noteItems.map(i => i.id)); // asks itself
+			return;
+		}
+		const what: string[] = [];
+		if (folderItems.length === 1 && !noteItems.length) {
+			what.push(`the notebook "${trashFolders.get(folderItems[0].id)?.title || 'Untitled'}" and everything in it`);
+		} else {
+			if (noteItems.length) what.push(plural(noteItems.length, 'note'));
+			what.push(plural(folderItems.length, 'notebook') + ' with everything in ' + (folderItems.length === 1 ? 'it' : 'them'));
+		}
+		const answer = await joplin.views.dialogs.showMessageBox(`Permanently delete ${what.join(' and ')}?\n\nThis cannot be undone.`);
+		if (answer !== 0) return;
+		for (const { kind, id } of items) {
+			try {
+				await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id], { permanent: 1 });
+			} catch (e) {
+				console.warn('tree-panel: permanent delete failed', e);
+			}
+		}
+	} catch (e) {
+		console.warn('tree-panel: permanent delete failed', e);
+	} finally {
+		await reloadAfterTrash();
+	}
+}
+
+async function emptyTrash() {
+	try {
+		await joplin.commands.execute('emptyTrash'); // asks itself
+	} catch (e) {
+		console.warn('tree-panel: empty trash failed', e);
+	} finally {
+		await reloadAfterTrash();
+	}
 }
 
 // Applies changes reported by the events API. Returns true if the tree changed.
@@ -619,8 +793,16 @@ async function applyEvents(): Promise<boolean> {
 	}
 
 	for (const id of noteChanged) {
-		const fresh = await fetchNote(id); // null: deleted, trashed or conflict
+		const got = await fetchNoteState(id); // null: deleted for good, or conflict
+		const fresh = got && !got.trashed ? got.note : null;
 		const old = notes.get(id);
+		if (got && got.trashed) {
+			const t = trashNotes.get(id);
+			if (!t || !sameNote(t, got.note, sortField)) changed = true;
+			trashNotes.set(id, got.note);
+		} else if (trashNotes.delete(id)) {
+			changed = true; // restored, or deleted from the Trash for good
+		}
 		if (!fresh) {
 			if (old) { notes.delete(id); changed = true; }
 		} else {
@@ -709,6 +891,14 @@ joplin.plugins.register({
 				public: true,
 				label: 'Show notebook icons',
 				description: 'Shows the icon set for each notebook in Joplin (Edit notebook > Icon). Icons are only displayed, never changed.',
+			},
+			showTrash: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: 'Show Trash',
+				description: 'Shows Joplin\'s Trash at the bottom of the tree, where deleted items can be restored or deleted permanently.',
 			},
 			showNoteCounts: {
 				section: 'treePanel',
@@ -843,7 +1033,12 @@ joplin.plugins.register({
 				if (!sync.syncing) await joplin.commands.execute('synchronize');
 				return;
 			case 'openNote':
-				if (typeof msg.id === 'string' && msg.id) await joplin.commands.execute('openNote', msg.id);
+				if (typeof msg.id !== 'string' || !msg.id) return;
+				await joplin.commands.execute('openNote', msg.id);
+				if (msg.focusEditor) {
+					// Enter in the tree: go on typing in the note, as from Joplin's note list.
+					try { await joplin.commands.execute('focusElementNoteBody'); } catch (e) { console.warn('tree-panel: could not focus the editor', e); }
+				}
 				return;
 			case 'openFolder':
 				if (typeof msg.id === 'string' && folders.has(msg.id)) await joplin.commands.execute('openFolder', msg.id);
@@ -855,10 +1050,10 @@ joplin.plugins.register({
 			case 'newNoteIn':
 				if (typeof msg.id !== 'string' || !folders.has(msg.id)) return;
 				await joplin.commands.execute('openFolder', msg.id);
-				await joplin.commands.execute('newNote');
+				await joplin.commands.execute(msg.todo ? 'newTodo' : 'newNote');
 				return;
 			case 'newNote':
-				await joplin.commands.execute('newNote');
+				await joplin.commands.execute(msg.todo ? 'newTodo' : 'newNote');
 				return;
 			case 'newFolder':
 				await joplin.commands.execute('newFolder');
@@ -875,12 +1070,22 @@ joplin.plugins.register({
 				return await moveItems(msg.items, msg.targetId);
 			case 'delete':
 				return await deleteItems(msg.items);
+			case 'restore':
+				return await restoreItems(msg.items);
+			case 'deletePermanently':
+				return await deletePermanently(msg.items);
+			case 'emptyTrash':
+				return await emptyTrash();
 			case 'setTags': {
 				// Joplin's own "Add or remove tags" dialog. Takes a list, ready for multiselect.
 				const ids = Array.isArray(msg.ids) ? msg.ids.filter((id: unknown) => typeof id === 'string' && notes.has(id)) : [];
 				if (ids.length) await joplin.commands.execute('setTags', ids);
 				return;
 			}
+			case 'noteProperties':
+				// Joplin's own Note properties dialog (dates, location, author, source URL...).
+				if (typeof msg.id === 'string' && notes.has(msg.id)) await joplin.commands.execute('showNoteProperties', msg.id);
+				return;
 			case 'copyText':
 				if (typeof msg.text === 'string' && msg.text) await joplin.clipboard.writeText(msg.text);
 				return;
@@ -979,6 +1184,7 @@ joplin.plugins.register({
 				await joplin.views.panels.postMessage(panel, { name: 'theme', vars: await getThemeVars() });
 			}
 			if (event.keys.includes('showSyncButton')) await pushSync();
+			if (event.keys.includes('showTrash')) await pushTree();
 			if (event.keys.includes('fontFamily') || event.keys.includes('customFontFamily')) {
 				await joplin.views.panels.postMessage(panel, { name: 'fontFamily', value: await getFontFamily() });
 			}
