@@ -3,7 +3,7 @@
 	const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 	const byTitle = (a, b) => collator.compare(a.title || '', b.title || '');
 
-	// sort = { field: 'name' | 'updated' | 'created', desc: boolean }.
+	// sort = { field: 'name' | 'updated' | 'created', desc: boolean, todosOnTop: boolean }.
 	// Folders carry no meaningful dates for this purpose (Joplin only updates
 	// them when the folder itself is edited), so they always sort by name,
 	// following the direction only in name mode.
@@ -12,9 +12,13 @@
 		const desc = !!(sort && sort.desc);
 		const sign = desc ? -1 : 1;
 		const timeKey = field === 'created' ? 'user_created_time' : 'user_updated_time';
-		const noteCmp = field === 'name'
+		const baseCmp = field === 'name'
 			? (a, b) => sign * byTitle(a, b)
 			: (a, b) => sign * ((a[timeKey] || 0) - (b[timeKey] || 0)) || byTitle(a, b);
+		// "Uncompleted to-dos on top", as in Joplin's note list: open to-dos
+		// first (in the chosen order), then notes and completed to-dos together.
+		const open = n => (n.is_todo && !n.todo_completed ? 0 : 1);
+		const noteCmp = sort && sort.todosOnTop ? (a, b) => open(a) - open(b) || baseCmp(a, b) : baseCmp;
 		const folderCmp = field === 'name' ? (a, b) => sign * byTitle(a, b) : byTitle;
 		return { noteCmp, folderCmp };
 	}
@@ -166,7 +170,24 @@
 			.join('\n');
 	}
 
-	const api = { buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks };
+	// The Recent list: like Joplin's "All notes" sorted by modified time, newest
+	// first, cut to `limit` notes (a negative limit means all, 0 none). Uses
+	// user_updated_time, Joplin's "Modified" date: updated_time also changes
+	// on non-edits (for example plugin user data).
+	function recentNotes(notes, limit) {
+		if (!limit || !notes) return [];
+		const sorted = notes.slice().sort((a, b) => ((b.user_updated_time || 0) - (a.user_updated_time || 0)) || byTitle(a, b));
+		return limit < 0 ? sorted : sorted.slice(0, limit);
+	}
+
+	// The notes to show: all of them, or without completed to-dos when
+	// "Show completed to-dos" is off (Joplin's showCompletedTodos).
+	function visibleNotes(notes, showCompleted) {
+		if (!notes) return [];
+		return showCompleted ? notes : notes.filter(n => !(n.is_todo && n.todo_completed));
+	}
+
+	const api = { visibleNotes, buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.TreePanelLogic = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -1,13 +1,15 @@
 import joplin from 'api';
-import { SettingItemType, MenuItemLocation } from 'api/types';
+import { SettingItemType, MenuItemLocation, ToastType } from 'api/types';
 import NoteHistory from './history';
 
-interface Folder { id: string; title: string; parent_id: string; updated_time: number; }
-interface Note { id: string; title: string; parent_id: string; is_todo: number; todo_completed: number; user_updated_time: number; user_created_time: number; }
+interface Folder { id: string; title: string; parent_id: string; updated_time: number; encryption_applied: number; }
+interface Note { id: string; title: string; parent_id: string; is_todo: number; todo_completed: number; user_updated_time: number; user_created_time: number; encryption_applied: number; }
 
-const NOTE_FIELDS = ['id', 'title', 'parent_id', 'is_todo', 'todo_completed', 'user_updated_time', 'user_created_time'];
+// encryption_applied: the item came through synchronisation and is not
+// decrypted yet (its title is empty). The panel shows "Encrypted" instead.
+const NOTE_FIELDS = ['id', 'title', 'parent_id', 'is_todo', 'todo_completed', 'user_updated_time', 'user_created_time', 'encryption_applied'];
 // Icons are not in this list: they are fetched and sent separately (see icons).
-const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time'];
+const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time', 'encryption_applied'];
 // Extra fields needed when a single note is fetched by id. Joplin's list
 // endpoints leave out trashed and conflict notes, but GET notes/:id returns
 // them, so those must be filtered here.
@@ -31,6 +33,16 @@ const conflictNotes = new Map<string, ConflictNote>();
 // notebook with this (English) title: Resource.createConflictResourceNote().
 const ATTACHMENT_CONFLICTS_FOLDER = 'Conflicts (attachments)';
 let expanded: string[] = [];
+// The Recent node's id in `expanded` (open/closed). Not a Joplin id (those are
+// 32 hex characters), so it can't clash with a notebook.
+const RECENT_ID = 'ot-recent';
+// How many notes the Recent node shows: 0 when it is hidden (showRecent),
+// -1 for all.
+async function getRecentCount(): Promise<number> {
+	if (!await joplin.settings.value('showRecent')) return 0;
+	const n = Math.round(Number(await joplin.settings.value('recentCount')));
+	return Number.isFinite(n) && n !== 0 ? n : 25;
+}
 let panel: string;
 let eventCursor: string | undefined;
 
@@ -119,15 +131,19 @@ async function fetchAll(path: string[], fields: string[], extra: Record<string, 
 
 // Notebook icons, kept apart from the folder list because they are large
 // (an image icon is a data URL, often 10-75 KB each). An icon is fetched again
-// only when its notebook's updated_time changes, and sent to the panel only
+// only when its notebook's iconVersion changes, and sent to the panel only
 // when the panel does not have it yet.
-const icons = new Map<string, { time: number; icon: string }>();
+const icons = new Map<string, { version: string; icon: string }>();
 let unsentIcons = new Set<string>();
 
-function setIcon(id: string, time: number, icon: unknown) {
+// Any edit changes updated_time. Decryption does not (it saves with
+// autoTimestamp off), so the encryption state is part of the version too.
+const iconVersion = (f: Folder) => `${f.updated_time}:${f.encryption_applied ? 1 : 0}`;
+
+function setIcon(id: string, version: string, icon: unknown) {
 	const value = typeof icon === 'string' ? icon : '';
 	const prev = icons.get(id);
-	icons.set(id, { time, icon: value });
+	icons.set(id, { version, icon: value });
 	if (!prev || prev.icon !== value) unsentIcons.add(id);
 }
 
@@ -141,11 +157,12 @@ let folderSig: string | null = null; // null until the first load
 async function loadFolders(): Promise<boolean> {
 	// Trashed notebooks come too (include_deleted), so trashing and restoring change the signature.
 	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time'], { include_deleted: 1 });
-	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}`).sort().join('|');
+	// encryption_applied: decryption does not change updated_time.
+	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}:${f.encryption_applied ? 1 : 0}`).sort().join('|');
 	if (sig === folderSig) return false;
 	if (folderSig !== null) noteLocalChange(); // the first load is not a change
 	folderSig = sig;
-	const strip = (f: any): Folder => ({ id: f.id, title: f.title, parent_id: f.parent_id, updated_time: f.updated_time });
+	const strip = (f: any): Folder => ({ id: f.id, title: f.title, parent_id: f.parent_id, updated_time: f.updated_time, encryption_applied: f.encryption_applied ? 1 : 0 });
 	const rows: Folder[] = all.filter(f => !f.deleted_time).map(strip);
 	folders.clear();
 	for (const f of rows) folders.set(f.id, f);
@@ -153,18 +170,18 @@ async function loadFolders(): Promise<boolean> {
 	for (const f of all) if (f.deleted_time) trashFolders.set(f.id, strip(f));
 	for (const id of Array.from(icons.keys())) if (!folders.has(id)) icons.delete(id);
 
-	const stale = rows.filter(f => { const c = icons.get(f.id); return !c || c.time !== f.updated_time; });
+	const stale = rows.filter(f => { const c = icons.get(f.id); return !c || c.version !== iconVersion(f); });
 	if (stale.length > 20) {
 		// Many (first load, or after a sync): one paged request is cheaper.
 		for (const f of await fetchAll(['folders'], ['id', 'icon'])) {
 			const folder = folders.get(f.id);
-			if (folder) setIcon(f.id, folder.updated_time, f.icon);
+			if (folder) setIcon(f.id, iconVersion(folder), f.icon);
 		}
 	} else {
 		for (const f of stale) {
 			try {
 				const r = await joplin.data.get(['folders', f.id], { fields: ['icon'] });
-				setIcon(f.id, f.updated_time, r.icon);
+				setIcon(f.id, iconVersion(f), r.icon);
 			} catch (_e) { /* deleted meanwhile: the next poll removes it */ }
 		}
 	}
@@ -323,9 +340,11 @@ function isLocalEvent(e: any): boolean {
 	return !syncAbsorbing();
 }
 
+// selectedNoteIds, not selectedNote: the latter loads the whole note body,
+// and this runs on every selection change and every tree push.
 async function selectedNoteId(): Promise<string> {
-	const n = await joplin.workspace.selectedNote();
-	return n ? n.id : '';
+	const ids = await joplin.workspace.selectedNoteIds();
+	return ids && ids.length ? ids[0] : '';
 }
 
 const SORT_MODES: Record<string, { field: string; desc: boolean }> = {
@@ -343,10 +362,28 @@ async function resolveSort() {
 	return { mode, ...SORT_MODES[mode] };
 }
 
-function sameNote(a: Note, b: Note, sortField: string) {
+// `watchUpdated`: the modified time is shown in order (a date sort or the
+// Recent node), so a change to it alone needs a redraw.
+function sameNote(a: Note, b: Note, sortField: string, watchUpdated = false) {
 	if (a.title !== b.title || a.parent_id !== b.parent_id || a.is_todo !== b.is_todo || a.todo_completed !== b.todo_completed) return false;
-	if (sortField === 'updated' && a.user_updated_time !== b.user_updated_time) return false;
+	if (!!a.encryption_applied !== !!b.encryption_applied) return false;
+	if ((sortField === 'updated' || watchUpdated) && a.user_updated_time !== b.user_updated_time) return false;
 	if (sortField === 'created' && a.user_created_time !== b.user_created_time) return false;
+	return true;
+}
+
+// Whether an edit leaves the note where it is shown: only its modified time
+// went up, and it already was the newest note where that time decides the
+// order (all notes for Recent, its notebook for a date sort). The common case
+// is typing in the newest note, which Joplin saves every few seconds: without
+// this, each save would send and redraw the whole tree.
+function staysInPlace(old: Note, fresh: Note, sortField: string, recentShown: boolean): boolean {
+	if (!sameNote(old, fresh, sortField === 'updated' ? 'name' : sortField)) return false;
+	if (fresh.user_updated_time < old.user_updated_time) return false;
+	for (const n of notes.values()) {
+		if (n.id === old.id || (!recentShown && n.parent_id !== old.parent_id)) continue;
+		if (n.user_updated_time >= old.user_updated_time) return false;
+	}
 	return true;
 }
 
@@ -438,7 +475,7 @@ function takeUnsentIcons(): Record<string, string> {
 }
 
 async function snapshot() {
-	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState, showTrash] = await Promise.all([
+	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState, showTrash, recent, showCompleted, todosOnTop] = await Promise.all([
 		resolveSort(),
 		getFontSize(),
 		getFontFamily(),
@@ -448,9 +485,13 @@ async function snapshot() {
 		selectedNoteId(),
 		syncView(),
 		joplin.settings.value('showTrash'),
+		getRecentCount(),
+		joplin.settings.value('showCompletedTodos'),
+		joplin.settings.value('uncompletedTodosOnTop'),
 	]);
 	return {
 		sort,
+		todos: { showCompleted: !!showCompleted, onTop: !!todosOnTop },
 		fontSize,
 		fontFamily,
 		themeVars,
@@ -460,6 +501,7 @@ async function snapshot() {
 		folders: Array.from(folders.values()),
 		icons: takeUnsentIcons(),
 		notes: Array.from(notes.values()),
+		recent,
 		trash: showTrash ? { folders: Array.from(trashFolders.values()), notes: Array.from(trashNotes.values()) } : null,
 		expanded,
 		selected,
@@ -513,7 +555,7 @@ async function renameItem(kind: string, id: unknown, title: unknown): Promise<bo
 	const name = String(title || '').trim().slice(0, 250);
 	if (!isKind(kind) || typeof id !== 'string' || !name) return false;
 	const item = kind === 'folder' ? folders.get(id) : notes.get(id);
-	if (!item) return false;
+	if (!item || item.encryption_applied) return false; // not decrypted yet: nothing to rename
 	try {
 		await joplin.data.put([kind === 'folder' ? 'folders' : 'notes', id], null, { title: name });
 		item.title = name;
@@ -562,7 +604,7 @@ async function moveItems(rawItems: unknown, targetId: unknown): Promise<number> 
 		for (const { kind, id } of items) {
 			const isFolder = kind === 'folder';
 			const item = isFolder ? folders.get(id) : notes.get(id);
-			if (!item) continue;
+			if (!item || item.encryption_applied) continue; // not decrypted yet
 			const parent = item.parent_id || '';
 			if (parent === targetId || insideMoved(parent)) continue;
 			if (!isFolder && !targetId) continue; // a note always lives in a notebook
@@ -650,6 +692,91 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 		await pushTree();
 	}
 	return deleted;
+}
+
+// ---- note and notebook commands -------------------------------------------------
+//
+// Duplicate, switch type, new window, external editing, export and Edit
+// notebook all run Joplin's own commands. joplin.commands.execute() does not
+// check a command's enabled state, so the items Joplin would refuse (trashed,
+// not decrypted yet) are left out here. Read-only shared notes can't be
+// recognised from a plugin: Joplin refuses to save them and the error is shown.
+
+async function toast(message: string, type: ToastType = ToastType.Info) {
+	try {
+		await joplin.views.dialogs.showToast({ message, type, duration: type === ToastType.Error ? 8000 : 4000 });
+	} catch (_e) { /* older Joplin: no toasts */ }
+}
+
+async function runCommand(name: string, ...args: any[]): Promise<boolean> {
+	try {
+		await joplin.commands.execute(name, ...args);
+		return true;
+	} catch (e) {
+		console.warn(`tree-panel: ${name} failed`, e);
+		await toast(`${name}: ${e && e.message ? e.message : e}`, ToastType.Error);
+		return false;
+	}
+}
+
+// The ids of a list sent by the panel that are live (not trashed) notes or
+// notebooks and are decrypted.
+function liveNoteIds(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	return Array.from(new Set(raw.filter((id: unknown) => typeof id === 'string' && notes.has(id) && !notes.get(id).encryption_applied))) as string[];
+}
+function liveFolderIds(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	return Array.from(new Set(raw.filter((id: unknown) => typeof id === 'string' && folders.has(id) && !folders.get(id).encryption_applied))) as string[];
+}
+
+// Formats offered by Export, with Joplin's names for them. They are fixed:
+// plugins can't list Joplin's export modules. Notes are exported with the
+// exportNotes command, which always writes to a folder, so the JEX format
+// (a single file) is offered for notebooks only. PDF uses exportPdf, which
+// asks for the file itself.
+const NOTE_EXPORT_FORMATS = ['pdf', 'md', 'md_frontmatter', 'html', 'raw'];
+const FOLDER_EXPORT_FORMATS = ['md', 'md_frontmatter', 'html', 'raw', 'jex'];
+
+async function pickExportFolder(): Promise<string> {
+	const picked = await joplin.views.dialogs.showOpenDialog({
+		title: 'Export to folder',
+		buttonLabel: 'Export here',
+		properties: ['openDirectory', 'createDirectory'],
+	} as any);
+	return Array.isArray(picked) && typeof picked[0] === 'string' ? picked[0] : '';
+}
+
+// A JEX file in `dir` named after `title`, with " (2)", " (3)"... added
+// when the name is taken, so no file is ever overwritten.
+async function jexPath(dir: string, title: string): Promise<string> {
+	const fs = joplin.require('fs-extra');
+	const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+	const base = (title || 'Joplin export').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 100) || 'Joplin export';
+	const root = dir.endsWith(sep) ? dir : dir + sep;
+	for (let i = 1; ; i++) {
+		const file = `${root}${base}${i === 1 ? '' : ` (${i})`}.jex`;
+		if (!await fs.pathExists(file)) return file;
+	}
+}
+
+async function exportNotes(rawIds: unknown, format: unknown) {
+	const ids = liveNoteIds(rawIds);
+	if (!ids.length || typeof format !== 'string' || !NOTE_EXPORT_FORMATS.includes(format)) return;
+	if (format === 'pdf') { await runCommand('exportPdf', ids); return; }
+	const dir = await pickExportFolder();
+	if (!dir) return;
+	if (await runCommand('exportNotes', ids, format, dir)) await toast(`Exported ${plural(ids.length, 'note')} to ${dir}`, ToastType.Success);
+}
+
+async function exportFolders(rawIds: unknown, format: unknown) {
+	const ids = liveFolderIds(rawIds);
+	if (!ids.length || typeof format !== 'string' || !FOLDER_EXPORT_FORMATS.includes(format)) return;
+	const dir = await pickExportFolder();
+	if (!dir) return;
+	// exportFolders needs a file path for JEX and a folder for the others.
+	const target = format === 'jex' ? await jexPath(dir, ids.length === 1 ? folders.get(ids[0]).title : '') : dir;
+	if (await runCommand('exportFolders', ids, format, target)) await toast(`Exported ${plural(ids.length, 'notebook')} to ${target}`, ToastType.Success);
 }
 
 // ---- Trash ----------------------------------------------------------------------
@@ -786,6 +913,7 @@ async function applyEvents(): Promise<boolean> {
 	if (!noteChanged.size) return changed;
 
 	const sortField = (await resolveSort()).field;
+	const watchUpdated = (await getRecentCount()) !== 0;
 
 	if (noteChanged.size > 50) {
 		await loadAll();
@@ -808,7 +936,7 @@ async function applyEvents(): Promise<boolean> {
 		} else {
 			// Always keep the fresh copy (a later switch to a date sort needs the
 			// real times), but only redraw for changes the tree shows.
-			if (!old || !sameNote(old, fresh, sortField)) changed = true;
+			if (!old || (!sameNote(old, fresh, sortField, watchUpdated) && !staysInPlace(old, fresh, sortField, watchUpdated))) changed = true;
 			notes.set(id, fresh);
 		}
 	}
@@ -890,7 +1018,41 @@ joplin.plugins.register({
 				type: SettingItemType.Bool,
 				public: true,
 				label: 'Show notebook icons',
-				description: 'Shows the icon set for each notebook in Joplin (Edit notebook > Icon). Icons are only displayed, never changed.',
+				description: 'Shows the icon set for each notebook in Joplin (Edit notebook > Icon).',
+			},
+			showRecent: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: 'Show Recent',
+				description: 'Shows the most recently modified notes at the top of the tree.',
+			},
+			recentCount: {
+				section: 'treePanel',
+				value: 25,
+				type: SettingItemType.Int,
+				isEnum: true,
+				public: true,
+				label: 'Recent notes',
+				description: 'Number of recently modified notes shown in the Recent section.',
+				options: { 10: '10', 25: '25', 50: '50', 100: '100', [-1]: 'All' },
+			},
+			showCompletedTodos: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: 'Show completed to-dos',
+				description: 'Also in the sort menu on the toolbar.',
+			},
+			uncompletedTodosOnTop: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: 'Uncompleted to-dos on top',
+				description: 'Lists to-dos that are not done before the other notes of each notebook. Also in the sort menu on the toolbar.',
 			},
 			showTrash: {
 				section: 'treePanel',
@@ -987,11 +1149,23 @@ joplin.plugins.register({
 				public: false,
 				label: 'Expanded folders',
 			},
+			recentOpened: {
+				value: false,
+				type: SettingItemType.Bool,
+				public: false,
+				label: 'Recent node opened once',
+			},
 		});
 		try {
 			const saved = JSON.parse(await joplin.settings.value('expandedFolders'));
 			expanded = Array.isArray(saved) ? saved.filter((id: unknown) => typeof id === 'string') : [];
 		} catch (_e) { expanded = []; }
+		// The Recent node starts open; after that it keeps whatever the user chose.
+		if (!await joplin.settings.value('recentOpened')) {
+			if (!expanded.includes(RECENT_ID)) expanded.push(RECENT_ID);
+			await joplin.settings.setValue('expandedFolders', JSON.stringify(expanded));
+			await joplin.settings.setValue('recentOpened', true);
+		}
 
 		if (['joplin', 'sidebar'].includes(await joplin.settings.value('theme'))) await joplin.settings.setValue('theme', 'treePanel');
 		if (await joplin.settings.value('sortMode') === 'joplin') await joplin.settings.setValue('sortMode', 'name-asc');
@@ -1080,6 +1254,40 @@ joplin.plugins.register({
 				// Joplin's own "Add or remove tags" dialog. Takes a list, ready for multiselect.
 				const ids = Array.isArray(msg.ids) ? msg.ids.filter((id: unknown) => typeof id === 'string' && notes.has(id)) : [];
 				if (ids.length) await joplin.commands.execute('setTags', ids);
+				return;
+			}
+			case 'duplicateNotes': {
+				const ids = liveNoteIds(msg.ids);
+				if (ids.length) await runCommand('duplicateNote', ids);
+				return;
+			}
+			case 'toggleNoteType': {
+				const ids = liveNoteIds(msg.ids);
+				if (ids.length) await runCommand('toggleNoteType', ids);
+				return;
+			}
+			case 'openInNewWindow':
+				if (typeof msg.id === 'string' && notes.has(msg.id)) await runCommand('openNoteInNewWindow', msg.id);
+				return;
+			case 'externalEdit': {
+				// Starts external editing, or stops it if the note is already open there.
+				const ids = liveNoteIds([msg.id]);
+				if (ids.length) await runCommand('toggleExternalEditing', ids[0]);
+				return;
+			}
+			case 'exportNotes':
+				return await exportNotes(msg.ids, msg.format);
+			case 'exportFolders':
+				return await exportFolders(msg.ids, msg.format);
+			case 'editFolder': {
+				// Joplin's own notebook dialog: title, icon, parent.
+				const ids = liveFolderIds([msg.id]);
+				if (ids.length) await runCommand('openFolderDialog', { folderId: ids[0] });
+				return;
+			}
+			case 'setTodoOption': {
+				const key = msg.key === 'showCompleted' ? 'showCompletedTodos' : msg.key === 'onTop' ? 'uncompletedTodosOnTop' : '';
+				if (key) await joplin.settings.setValue(key, !!msg.value); // onChange pushes the tree
 				return;
 			}
 			case 'noteProperties':
@@ -1184,15 +1392,15 @@ joplin.plugins.register({
 				await joplin.views.panels.postMessage(panel, { name: 'theme', vars: await getThemeVars() });
 			}
 			if (event.keys.includes('showSyncButton')) await pushSync();
-			if (event.keys.includes('showTrash')) await pushTree();
+			if (['showTrash', 'showRecent', 'recentCount', 'showCompletedTodos', 'uncompletedTodosOnTop'].some(k => event.keys.includes(k))) await pushTree();
 			if (event.keys.includes('fontFamily') || event.keys.includes('customFontFamily')) {
 				await joplin.views.panels.postMessage(panel, { name: 'fontFamily', value: await getFontFamily() });
 			}
 		});
 
-		await joplin.workspace.onNoteSelectionChange(async () => {
+		await joplin.workspace.onNoteSelectionChange(async (event: { value?: string[] }) => {
 			scheduleRecord();
-			const id = await selectedNoteId();
+			const id = event && Array.isArray(event.value) ? event.value[0] || '' : await selectedNoteId();
 			await ensureSelectedNoteKnown(id);
 			await pushSelected(id);
 		});

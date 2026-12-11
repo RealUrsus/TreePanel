@@ -2,7 +2,7 @@
 	const T = window.TreePanelLogic;
 	const app = document.getElementById('app');
 
-	let state = { folders: [], notes: [], expanded: [], selected: '', nav: { back: false, forward: false }, sort: { mode: 'name-asc', field: 'name', desc: false } };
+	let state = { folders: [], notes: [], expanded: [], selected: '', nav: { back: false, forward: false }, sort: { mode: 'name-asc', field: 'name', desc: false }, todos: { showCompleted: true, onTop: true } };
 	const SORT_OPTIONS = [
 		['name-asc', 'Title (A to Z)'],
 		['name-desc', 'Title (Z to A)'],
@@ -19,12 +19,24 @@
 	let editing = ''; // id of the item being renamed
 	let pendingReveal = ''; // selected note the tree did not know yet
 	let tree = null;
+	// The notes the tree, Recent and the counts show: state.notes without the
+	// completed to-dos when "Show completed to-dos" is off. Everything else
+	// (search results, links, drag rules) uses state.notes.
+	let shownNotes = [];
+	let noteById = new Map(); // state.notes by id, rebuilt with the tree
 	let counts = null; // note counts per notebook, rebuilt whenever the tree changes
 	// Joplin's Trash, shown as a node at the bottom of the tree (as in Joplin's
 	// sidebar). TRASH_ID is the id Joplin itself gives its virtual Trash folder;
 	// here it keys the node's open state and highlight.
 	const TRASH_ID = 'de1e7ede1e7ede1e7ede1e7ede1e7ede';
 	let trashTree = null; // buildTree() of the trashed items, or null when hidden
+	// The Recent node at the top of the tree: Joplin's "All notes" sorted by
+	// modified time and cut to the count set in the options (state.recent: 0
+	// hides it, -1 means all). Its rows are the notes themselves (data-recent),
+	// so the same note can have two rows: code that looks a row up by id must
+	// say which one (rowFor, noteRowSelector).
+	const RECENT_ID = 'ot-recent'; // its key in `expanded`; same id as in index.ts
+	let recentList = [];
 	let trashCounts = null;
 	let expanded = new Set();
 	const icons = new Map(); // folder id -> Joplin's icon JSON; the plugin sends only changes
@@ -44,7 +56,7 @@
 	let cursor = null;
 	const keyOf = it => it.kind + ':' + it.id;
 	function followNoteFolder(noteId) {
-		const note = noteId && state.notes.find(n => n.id === noteId);
+		const note = noteId && noteById.get(noteId);
 		if (note && note.parent_id) { selectedFolder = note.parent_id; return; }
 		const trashed = noteId && trashNote(noteId);
 		if (trashed) selectedFolder = trashTree.nodes.has(trashed.parent_id) ? trashed.parent_id : TRASH_ID;
@@ -76,8 +88,33 @@
 		syncing: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M13 8a5 5 0 0 1-8.9 3.1M3 8a5 5 0 0 1 8.9-3.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M12.2 2.4v2.8H9.4M3.8 13.6v-2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		info: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 7.3v3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="5.2" r=".75" fill="currentColor"/></svg>',
 		restore: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 8a5 5 0 1 0 1.5-3.5M3 2.5V5h2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		recent: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		trash: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9L12 4M6.6 6.5v5M9.4 6.5v5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		lock: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="3.5" y="7" width="9" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+		duplicate: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="5.5" y="5.5" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
+		switchType: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 5.5h9M9.5 3l2.5 2.5L9.5 8M13 10.5H4M6.5 8L4 10.5 6.5 13" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		newWindow: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8.5 2.5h5v5M13.5 2.5L8 8M11.5 10v2.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1H6" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		external: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="3" width="12" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2 5.5h12M5 8l1.5 1.5L5 11M8 11h3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		exportIt: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 10V2.5M5 5.5l3-3 3 3M3 9.5v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		editFolder: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M7 13H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V7" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 8.4a1 1 0 0 1 1.4 1.4l-3.6 3.6-1.9.5.5-1.9z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
+		back2: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		more: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 	};
+
+	// Items that came through synchronisation and are not decrypted yet have an
+	// empty title. Shown as "Encrypted" with a lock, as Joplin does; they can't
+	// be renamed or moved until decryption finishes.
+	const isEncrypted = x => !!(x && x.encryption_applied);
+	const ENCRYPTED = 'Encrypted';
+	const displayTitle = x => (isEncrypted(x) ? ENCRYPTED : (x && x.title) || 'Untitled');
+	// Whether an item ({ kind, id, trash }) is not decrypted yet.
+	const encryptedItem = it => isEncrypted(itemData(it));
+	// Fills a row label for an encrypted item: lock icon and "Encrypted".
+	function fillEncrypted(span) {
+		span.classList.add('ot-encrypted');
+		span.appendChild(el('span', 'ot-lock', ICON.lock));
+		span.appendChild(document.createTextNode(ENCRYPTED));
+	}
 
 	let fontSize = 13;
 	function applyFontSize(n) {
@@ -218,6 +255,7 @@
 		toggleSortMenu();
 	});
 	header.appendChild(sortBtn);
+	// "All" means every node: notebooks, Recent, the Trash and its notebooks.
 	header.appendChild(iconButton('Collapse all', ICON.collapse, () => {
 		expanded.clear();
 		persistExpanded();
@@ -225,6 +263,11 @@
 	}));
 	header.appendChild(iconButton('Expand all', ICON.expand, () => {
 		state.folders.forEach(f => expanded.add(f.id));
+		if (state.recent) expanded.add(RECENT_ID);
+		if (state.trash) {
+			expanded.add(TRASH_ID);
+			state.trash.folders.forEach(f => expanded.add(f.id));
+		}
 		persistExpanded();
 		render();
 	}));
@@ -324,6 +367,22 @@
 			});
 			menu.appendChild(item);
 		}
+		// Joplin's two to-do options, as in its View menu. Applied at once here;
+		// the plugin saves them and sends the tree again.
+		menu.appendChild(el('div', 'ot-ctxsep'));
+		for (const [key, label] of [['showCompleted', 'Show completed to-dos'], ['onTop', 'Uncompleted to-dos on top']]) {
+			const item = el('div', 'ot-menuitem' + (state.todos[key] ? ' ot-checked' : ''));
+			item.textContent = label;
+			item.addEventListener('click', () => {
+				menu.style.display = 'none';
+				const value = !state.todos[key];
+				state.todos = Object.assign({}, state.todos, { [key]: value });
+				rebuild();
+				render();
+				send({ name: 'setTodoOption', key, value });
+			});
+			menu.appendChild(item);
+		}
 		menu.style.display = 'block';
 	}
 	document.addEventListener('click', () => { menu.style.display = 'none'; });
@@ -375,6 +434,8 @@
 			placeMenu(x, y);
 			return;
 		}
+		const data = itemData(item);
+		const encrypted = isEncrypted(data);
 		if (item.kind === 'folder') {
 			add(ICON.newNote, 'New note', '', () => {
 				expanded.add(item.id);
@@ -392,20 +453,72 @@
 				send({ name: 'newSubFolder', id: item.id });
 			});
 			ctx.appendChild(el('div', 'ot-ctxsep'));
+			// Joplin's notebook dialog: title, icon and parent.
+			if (!encrypted) add(ICON.editFolder, 'Edit notebook…', '', () => send({ name: 'editFolder', id: item.id }));
 		}
 		const one = [{ kind: item.kind, id: item.id }];
-		add(ICON.rename, 'Rename…', '', () => startRename(item));
-		add(ICON.move, 'Move to notebook…', '', () => openMovePicker(one));
 		if (item.kind === 'note') {
+			add(ICON.newWindow, 'Open in new window', '', () => send({ name: 'openInNewWindow', id: item.id }));
+			// Joplin's toggle: starts external editing, or stops it if it runs.
+			if (!encrypted) add(ICON.external, 'Toggle external editing', '', () => send({ name: 'externalEdit', id: item.id }));
+			ctx.appendChild(el('div', 'ot-ctxsep'));
+		}
+		// Not decrypted yet: no title to edit, and Joplin can't save it elsewhere.
+		if (!encrypted) {
+			add(ICON.rename, 'Rename…', '', () => startRename(item, row));
+			add(ICON.move, 'Move to notebook…', '', () => openMovePicker(one));
+		}
+		if (item.kind === 'note') {
+			if (!encrypted) {
+				add(ICON.duplicate, 'Duplicate', '', () => send({ name: 'duplicateNotes', ids: [item.id] }));
+				add(ICON.switchType, data && data.is_todo ? 'Switch to note' : 'Switch to to-do', '', () => send({ name: 'toggleNoteType', ids: [item.id] }));
+			}
 			add(ICON.tag, 'Edit tags…', '', () => send({ name: 'setTags', ids: [item.id] }));
-			// Written by the plugin: the webview's own clipboard access is not reliable.
-			add(ICON.link, 'Copy Markdown link', '', () => {
-				const text = linksTo([item.id]);
-				if (text) send({ name: 'copyText', text });
-			});
+			ctx.appendChild(el('div', 'ot-ctxsep'));
+			addCopyItems(add, [item.id]);
+			if (!encrypted) add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'note', [item.id], () => showContextMenu(x, y, item, row)));
 			add(ICON.info, 'Note properties…', '', () => send({ name: 'noteProperties', id: item.id }));
+		} else if (!encrypted) {
+			add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'folder', [item.id], () => showContextMenu(x, y, item, row)));
 		}
 		add(ICON.trash, 'Delete', 'ot-danger', () => send({ name: 'delete', items: one }));
+		placeMenu(x, y);
+	}
+
+	// Joplin's external link: opens the note from another application.
+	const externalLinks = ids => ids.map(id => 'joplin://x-callback-url/openNote?id=' + id).join('\n');
+
+	// Copy Markdown link(s) and Copy external link(s). The plugin writes the
+	// clipboard: the webview's own clipboard access is not reliable.
+	function addCopyItems(add, noteIds) {
+		const n = noteIds.length;
+		const copy = text => { if (text) send({ name: 'copyText', text }); };
+		add(ICON.link, n === 1 ? 'Copy Markdown link' : 'Copy ' + n + ' Markdown links', '', () => copy(linksTo(noteIds)));
+		add(ICON.link, n === 1 ? 'Copy external link' : 'Copy ' + n + ' external links', '', () => copy(externalLinks(noteIds)));
+	}
+
+	// Export formats, with Joplin's names. Notes: exportPdf asks for the file
+	// itself; the others go to a folder the plugin asks for. JEX is a single
+	// file, which Joplin's exportNotes command can't write: notebooks only.
+	const EXPORT_FORMATS = {
+		note: [['pdf', 'PDF - PDF File…'], ['md', 'MD - Markdown'], ['md_frontmatter', 'MD - Markdown + Front Matter'], ['html', 'HTML - HTML Directory'], ['raw', 'RAW - Joplin Export Directory']],
+		folder: [['jex', 'JEX - Joplin Export File'], ['md', 'MD - Markdown'], ['md_frontmatter', 'MD - Markdown + Front Matter'], ['html', 'HTML - HTML Directory'], ['raw', 'RAW - Joplin Export Directory']],
+	};
+
+	// The Export submenu, drawn in place of the menu (the panel is usually too
+	// narrow for a menu beside it). Back returns to the menu it came from.
+	function showExportMenu(x, y, kind, ids, back) {
+		closeContextMenu();
+		const add = menuAdder();
+		const what = kind === 'note' ? (ids.length === 1 ? 'note' : ids.length + ' notes') : (ids.length === 1 ? 'notebook' : ids.length + ' notebooks');
+		ctx.appendChild(el('div', 'ot-ctxtitle', 'Export ' + what + ' as'));
+		for (const [format, label] of EXPORT_FORMATS[kind]) {
+			add(ICON.exportIt, label, '', () => send({ name: kind === 'note' ? 'exportNotes' : 'exportFolders', ids, format }));
+		}
+		if (back) {
+			ctx.appendChild(el('div', 'ot-ctxsep'));
+			add(ICON.back2, 'Back', '', back);
+		}
 		placeMenu(x, y);
 	}
 
@@ -425,14 +538,25 @@
 			placeMenu(x, y);
 			return;
 		}
+		// Items not decrypted yet can't be moved, duplicated, switched or exported.
+		const plain = items.filter(it => !encryptedItem(it));
+		const plainNotes = plain.filter(it => it.kind === 'note').map(it => it.id);
+		const plainFolders = plain.filter(it => it.kind === 'folder').map(it => it.id);
+		const notes = k => (k === 1 ? 'note' : k + ' notes');
 		if (noteIds.length) {
+			if (plainNotes.length) {
+				add(ICON.duplicate, 'Duplicate ' + notes(plainNotes.length), '', () => send({ name: 'duplicateNotes', ids: plainNotes }));
+				add(ICON.switchType, 'Switch between note and to-do', '', () => send({ name: 'toggleNoteType', ids: plainNotes }));
+			}
 			add(ICON.tag, noteIds.length === 1 ? 'Edit tags…' : 'Edit tags of ' + noteIds.length + ' notes…', '', () => send({ name: 'setTags', ids: noteIds }));
-			add(ICON.link, noteIds.length === 1 ? 'Copy Markdown link' : 'Copy ' + noteIds.length + ' Markdown links', '', () => {
-				const text = linksTo(noteIds);
-				if (text) send({ name: 'copyText', text });
-			});
+			ctx.appendChild(el('div', 'ot-ctxsep'));
+			addCopyItems(add, noteIds);
 		}
-		add(ICON.move, 'Move ' + n + ' items to notebook…', '', () => openMovePicker(items));
+		// One kind at a time: Joplin exports notes and notebooks with different commands.
+		const reopen = () => showMultiMenu(x, y);
+		if (plainNotes.length) add(ICON.exportIt, 'Export ' + notes(plainNotes.length), 'ot-submenu', () => showExportMenu(x, y, 'note', plainNotes, reopen));
+		if (plainFolders.length) add(ICON.exportIt, 'Export ' + (plainFolders.length === 1 ? 'notebook' : plainFolders.length + ' notebooks'), 'ot-submenu', () => showExportMenu(x, y, 'folder', plainFolders, reopen));
+		if (plain.length) add(ICON.move, 'Move ' + plain.length + ' items to notebook…', '', () => openMovePicker(plain));
 		add(ICON.trash, 'Delete ' + n + ' items', 'ot-danger', () => send({ name: 'delete', items }));
 		placeMenu(x, y);
 	}
@@ -442,7 +566,7 @@
 	function openMovePicker(picked) {
 		// Same rules as drag and drop: not where it already is, and a notebook
 		// can't go into itself or anything below it.
-		const items = T.normalizeDrag(tree, picked, state.notes);
+		const items = T.normalizeDrag(tree, picked.filter(it => !encryptedItem(it)), state.notes);
 		if (!items.length) return;
 		// "Top level" only makes sense when only notebooks move.
 		const isFolder = items.every(it => it.kind === 'folder');
@@ -474,14 +598,14 @@
 		};
 		const draw = () => {
 			const q = input.value.trim().toLowerCase();
-			shown = order.filter(e => !q || (e.folder.title || '').toLowerCase().includes(q));
+			shown = order.filter(e => !q || displayTitle(e.folder).toLowerCase().includes(q));
 			active = Math.max(0, shown.findIndex(e => !disabled(e)));
 			list.textContent = '';
 			if (!shown.length) list.appendChild(el('div', 'ot-empty', 'No matching notebooks'));
 			shown.forEach((entry, i) => {
 				const row = el('div', 'ot-pick' + (disabled(entry) ? ' ot-disabled' : '') + (i === active ? ' ot-active' : ''));
 				row.style.paddingLeft = (0.5 + (q ? 0 : entry.depth) * 1.1) + 'em';
-				row.textContent = entry.folder.title || 'Untitled';
+				row.textContent = entry.folder.id ? displayTitle(entry.folder) : entry.folder.title;
 				row.addEventListener('click', () => choose(entry));
 				list.appendChild(row);
 			});
@@ -522,6 +646,7 @@
 	function attachContextMenu(row, item) {
 		row.dataset.kind = item.kind;
 		if (item.trash) row.dataset.trash = '1';
+		if (item.recent) row.dataset.recent = '1';
 		row.draggable = !item.trash && item.kind !== 'trash'; // see "drag and drop"
 		row.addEventListener('contextmenu', e => {
 			e.preventDefault();
@@ -534,8 +659,9 @@
 
 	// Replaces the item's label with a text box. Enter or leaving the box saves,
 	// Escape cancels.
-	function startRename(item) {
-		const row = list.querySelector('[data-id="' + item.id + '"]');
+	// `row`: the row to edit in (a note can also have a row in Recent).
+	function startRename(item, row) {
+		row = row || rowFor(item);
 		const label = row && row.querySelector('.ot-label, .ot-resulttitle');
 		if (!label) return;
 		editing = item.id;
@@ -559,7 +685,7 @@
 				// Show the new name at once; the plugin confirms it right after.
 				const target = (item.kind === 'folder' ? state.folders : state.notes).find(x => x.id === item.id);
 				if (target) target.title = title;
-				tree = T.buildTree(state.folders, state.notes, state.sort); counts = null;
+				rebuild();
 				send({ name: 'rename', kind: item.kind, id: item.id, title });
 			}
 			render();
@@ -586,8 +712,7 @@
 
 	// Markdown links to the notes with these ids (unknown ids are skipped).
 	function linksTo(ids) {
-		const byId = new Map(state.notes.map(n => [n.id, n]));
-		return T.markdownLinks(ids.map(id => byId.get(id)));
+		return T.markdownLinks(ids.map(id => noteById.get(id)));
 	}
 
 	// The items a drag starting on this row carries.
@@ -639,9 +764,10 @@
 		const row = t.closest('.ot-row');
 		if (row && row.dataset.kind === 'trash') return { id: TRASH_ID, row, trash: true }; // drop = delete
 		if (row && row.dataset.trash) return null; // nothing goes into trashed notebooks
+		if (row && (row.dataset.recent || row.dataset.kind === 'recent')) return null; // Recent is a list, not a place
 		if (row && row.classList.contains('ot-folder')) return { id: row.dataset.id, row };
 		if (row) {
-			const note = state.notes.find(n => n.id === row.dataset.id);
+			const note = noteById.get(row.dataset.id);
 			return note && tree.nodes.has(note.parent_id) ? { id: note.parent_id } : null;
 		}
 		// Empty space: below the tree, not the indent area of a notebook.
@@ -665,7 +791,8 @@
 		const row = e.target.closest && e.target.closest('[data-kind]');
 		if (!row || editing) { e.preventDefault(); return; }
 		closeContextMenu();
-		const items = T.normalizeDrag(tree, dragItemsFor(row), state.notes);
+		// Items not decrypted yet stay where they are (as with Move).
+		const items = T.normalizeDrag(tree, dragItemsFor(row).filter(it => !encryptedItem(it)), state.notes);
 		if (!items.length) { e.preventDefault(); return; }
 		drag = { items };
 		const dt = e.dataTransfer;
@@ -738,14 +865,18 @@
 		span.appendChild(document.createTextNode(text.slice(i + q.length)));
 	}
 
-	function noteRow(note, inTrash) {
+	function noteRow(note, inTrash, inRecent) {
 		const row = el('div', 'ot-row ot-note' + (note.id === state.selected ? ' ot-selected' : ''));
 		row.dataset.id = note.id;
-		let label = note.title || 'Untitled';
-		if (note.is_todo) label = (note.todo_completed ? '☑ ' : '☐ ') + label;
 		const text = el('span', 'ot-label');
-		fillLabel(text, label);
-		if (note.is_todo && note.todo_completed) text.classList.add('ot-done');
+		if (isEncrypted(note)) {
+			fillEncrypted(text);
+		} else {
+			let label = note.title || 'Untitled';
+			if (note.is_todo) label = (note.todo_completed ? '☑ ' : '☐ ') + label;
+			fillLabel(text, label);
+			if (note.is_todo && note.todo_completed) text.classList.add('ot-done');
+		}
 		row.appendChild(el('span', 'ot-chevron ot-spacer'));
 		row.appendChild(text);
 		row.addEventListener('click', () => {
@@ -754,7 +885,7 @@
 			if (selectedFolder !== folder) { selectedFolder = folder; paintSelection(); }
 			send({ name: 'openNote', id: note.id });
 		});
-		attachContextMenu(row, { kind: 'note', id: note.id, title: note.title, trash: !!inTrash });
+		attachContextMenu(row, { kind: 'note', id: note.id, title: note.title, trash: !!inTrash, recent: !!inRecent });
 		return row;
 	}
 
@@ -832,7 +963,7 @@
 			if (!trashCounts) trashCounts = countNotes(trashTree, state.trash.notes);
 			return trashCounts.get(folderId) || 0;
 		}
-		if (!counts) counts = countNotes(tree, state.notes);
+		if (!counts) counts = countNotes(tree, shownNotes);
 		return counts.get(folderId) || 0;
 	}
 
@@ -853,7 +984,7 @@
 		row.appendChild(chevron);
 		if (iconsOn) row.appendChild(inTrash ? folderIconBox(DEFAULT_ICON) : folderIcon(node.folder));
 		const text = el('span', 'ot-label');
-		fillLabel(text, node.folder.title || 'Untitled');
+		if (isEncrypted(node.folder)) fillEncrypted(text); else fillLabel(text, node.folder.title || 'Untitled');
 		row.appendChild(text);
 
 		// Right-aligned like Joplin's sidebar; empty notebooks show no number.
@@ -933,12 +1064,44 @@
 		return item;
 	}
 
+	// The Recent node: always first, with a clock icon. Its rows are the notes
+	// themselves, so every note action (and Delete, to the Trash) works on them.
+	// It accepts no drops and is left out while filtering, like the Trash.
+	function recentItem() {
+		const isOpen = expanded.has(RECENT_ID);
+		const item = el('div', 'ot-item ot-recentitem');
+		const row = el('div', 'ot-row ot-folder ot-recent' + (isOpen ? ' ot-open' : '') + (selectedFolder === RECENT_ID ? ' ot-selected' : ''));
+		row.dataset.id = RECENT_ID;
+		row.dataset.kind = 'recent';
+		const empty = !recentList.length;
+		const chevron = el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron);
+		chevron.addEventListener('click', e => {
+			e.stopPropagation();
+			setOpen(RECENT_ID, !expanded.has(RECENT_ID));
+		});
+		row.appendChild(chevron);
+		row.appendChild(el('span', 'ot-foldericon ot-recenticon', ICON.recent));
+		row.appendChild(el('span', 'ot-label', 'Recent'));
+		row.addEventListener('click', () => {
+			selectedFolder = RECENT_ID;
+			if (!expanded.has(RECENT_ID) && !empty) setOpen(RECENT_ID, true); else paintSelection();
+		});
+		row.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); closeContextMenu(); });
+		item.appendChild(row);
+		if (isOpen && !empty) {
+			const children = el('div', 'ot-children');
+			recentList.forEach(n => children.appendChild(noteRow(n, false, true)));
+			item.appendChild(children);
+		}
+		return item;
+	}
+
 	function folderPath(folderId) {
 		const names = [];
 		let id = folderId;
 		while (id && tree.nodes.has(id) && names.length < 20) {
 			const f = tree.nodes.get(id).folder;
-			names.unshift(f.title || 'Untitled');
+			names.unshift(displayTitle(f));
 			id = f.parent_id;
 		}
 		return names.join(' / ');
@@ -946,8 +1109,7 @@
 
 	// Flat list of search results in Joplin's relevance order, each with its notebook.
 	function renderResults() {
-		const byId = new Map(state.notes.map(n => [n.id, n]));
-		const hits = results.map(id => byId.get(id)).filter(Boolean);
+		const hits = results.map(id => noteById.get(id)).filter(Boolean);
 		const wrap = el('div', 'ot-tree');
 		const count = el('div', 'ot-resultcount');
 		count.textContent = hits.length + (hits.length === 1 ? ' result' : ' results');
@@ -956,12 +1118,13 @@
 			const row = el('div', 'ot-result' + (note.id === state.selected ? ' ot-selected' : ''));
 			row.dataset.id = note.id;
 			const title = el('div', 'ot-resulttitle');
-			title.textContent = (note.is_todo ? (note.todo_completed ? '☑ ' : '☐ ') : '') + (note.title || 'Untitled');
+			if (isEncrypted(note)) fillEncrypted(title);
+			else title.textContent = (note.is_todo ? (note.todo_completed ? '☑ ' : '☐ ') : '') + (note.title || 'Untitled');
 			const where = el('div', 'ot-resultpath');
 			where.textContent = folderPath(note.parent_id);
 			row.appendChild(title);
 			row.appendChild(where);
-			row.title = (note.title || 'Untitled') + '\n' + where.textContent;
+			row.title = displayTitle(note) + '\n' + where.textContent;
 			row.addEventListener('click', () => send({ name: 'openNote', id: note.id }));
 			attachContextMenu(row, { kind: 'note', id: note.id, title: note.title });
 			wrap.appendChild(row);
@@ -995,17 +1158,21 @@
 	// Shift+click: the visible rows from the anchor to this one. Only rows of
 	// the clicked kind, so a range of notes doesn't pick up the notebooks
 	// between them (add those with Ctrl+click).
-	function selectRange(item) {
+	// Works on rows, not ids: a note can have a row in Recent and one in the
+	// tree, and the range runs between the two rows actually clicked.
+	function selectRange(item, row) {
 		const rows = Array.from(list.querySelectorAll('[data-kind="' + item.kind + '"]' + (item.trash ? '[data-trash]' : ':not([data-trash])')));
-		const ids = rows.map(r => r.dataset.id);
-		const from = anchor && anchor.kind === item.kind ? anchor.id : (item.kind === 'note' ? state.selected : selectedFolder);
-		let a = ids.indexOf(from);
-		const b = ids.indexOf(item.id);
+		const b = rows.indexOf(row || rowFor(item));
 		if (b < 0) return;
+		const from = anchor && anchor.kind === item.kind ? anchor : (item.kind === 'note' ? state.selected && { kind: 'note', id: state.selected } : selectedFolder && { kind: 'folder', id: selectedFolder });
+		let a = rows.indexOf(rowFor(from));
 		if (a < 0) a = b;
-		if (!anchor || anchor.kind !== item.kind) anchor = { kind: item.kind, id: ids[a] };
+		if (!anchor || anchor.kind !== item.kind) anchor = rowItem(rows[a]);
 		multi.clear();
-		for (let i = Math.min(a, b); i <= Math.max(a, b); i++) multi.set(keyOf({ kind: item.kind, id: ids[i] }), { kind: item.kind, id: ids[i], trash: !!item.trash });
+		for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+			const it = rowItem(rows[i]);
+			multi.set(keyOf(it), it);
+		}
 		paintSelection();
 	}
 
@@ -1016,11 +1183,11 @@
 		if (!row || editing || e.target.closest('.ot-chevron')) return;
 		const item = rowItem(row);
 		cursor = item;
-		if (item.kind === 'trash') { clearMulti(); anchor = null; paintCursor(); return; } // never part of a selection
+		if (item.kind === 'trash' || item.kind === 'recent') { clearMulti(); anchor = null; paintCursor(); return; } // never part of a selection
 		if (e.ctrlKey || e.metaKey || e.shiftKey) {
 			e.stopPropagation();
 			e.preventDefault();
-			if (e.shiftKey) selectRange(item); else toggleMulti(item);
+			if (e.shiftKey) selectRange(item, row); else toggleMulti(item);
 			return;
 		}
 		clearMulti();
@@ -1077,9 +1244,12 @@
 		list.textContent = '';
 		// The wrapper is as wide as the longest row, so long names scroll sideways.
 		const wrap = el('div', 'ot-tree');
+		// First, where Joplin's sidebar has "All notes". Left out while filtering:
+		// the filtered tree already shows every match in its notebook.
+		if (state.recent && !searching) wrap.appendChild(recentItem());
 		view.roots.forEach(r => wrap.appendChild(folderItem(r, searching)));
 		view.rootNotes.forEach(n => wrap.appendChild(noteRow(n)));
-		if (!wrap.childNodes.length) {
+		if (!view.roots.length && !view.rootNotes.length) {
 			wrap.appendChild(el('div', 'ot-empty', searching ? 'No matches' : 'No notes yet'));
 		}
 		// Last, like Joplin's sidebar. Left out while filtering, as Joplin's search leaves out the Trash.
@@ -1101,6 +1271,20 @@
 		else if (r.bottom > l.bottom) list.scrollTop += r.bottom - l.bottom;
 	}
 
+	// The sort with the to-do option ("Uncompleted to-dos on top").
+	const treeSort = () => Object.assign({}, state.sort, { todosOnTop: !!state.todos.onTop });
+
+	// Rebuilds the trees, the Recent list and the counts from state. The Trash
+	// keeps its completed to-dos: hiding them there would hide what can be
+	// restored. Recent stays in modified-time order.
+	function rebuild() {
+		noteById = new Map(state.notes.map(n => [n.id, n]));
+		shownNotes = T.visibleNotes(state.notes, state.todos.showCompleted);
+		tree = T.buildTree(state.folders, shownNotes, treeSort()); counts = null;
+		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, treeSort()) : null; trashCounts = null;
+		recentList = T.recentNotes(shownNotes, state.recent || 0);
+	}
+
 	function setState(data, revealSelected) {
 		state = data;
 		if (data.fontSize) applyFontSize(data.fontSize);
@@ -1116,13 +1300,14 @@
 		Object.keys(sent).forEach(id => icons.set(id, sent[id]));
 		const known = new Set(state.folders.map(f => f.id));
 		for (const id of Array.from(icons.keys())) if (!known.has(id)) { icons.delete(id); iconNodes.delete(id); }
-		tree = T.buildTree(state.folders, state.notes, state.sort); counts = null;
-		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, state.sort) : null; trashCounts = null;
+		if (!state.todos) state.todos = { showCompleted: true, onTop: true };
+		rebuild();
 		pruneMulti();
 		followNoteFolder(state.selected); // also picks up a note moved to another notebook
 		const inTrash = id => !!trashTree && (id === TRASH_ID || trashTree.nodes.has(id));
-		if (selectedFolder && !tree.nodes.has(selectedFolder) && !inTrash(selectedFolder)) selectedFolder = '';
-		if (pendingReveal && (state.notes.some(n => n.id === pendingReveal) || trashNote(pendingReveal))) {
+		const isRecent = id => id === RECENT_ID && !!state.recent;
+		if (selectedFolder && !tree.nodes.has(selectedFolder) && !inTrash(selectedFolder) && !isRecent(selectedFolder)) selectedFolder = '';
+		if (pendingReveal && (noteById.has(pendingReveal) || trashNote(pendingReveal))) {
 			revealSelected = true; // the note we could not show earlier has arrived
 			pendingReveal = '';
 		}
@@ -1141,8 +1326,7 @@
 		}
 		if (added) persistExpanded();
 		if (doRender || added) render(); else paintSelection();
-		const row = list.querySelector('.ot-note[data-id="' + noteId + '"]');
-		scrollRowIntoView(row);
+		scrollRowIntoView(list.querySelector(noteRowSelector(noteId, false)));
 	}
 
 	// ---- keyboard ---------------------------------------------------------
@@ -1163,15 +1347,21 @@
 	function rowItem(row) {
 		const it = { kind: row.dataset.kind, id: row.dataset.id };
 		if (row.dataset.trash) it.trash = true;
+		if (row.dataset.recent) it.recent = true;
 		return it;
 	}
+	// A note's row in the tree (recent = false) or in Recent (recent = true).
+	const noteRowSelector = (id, recent) => '.ot-note[data-id="' + id + '"]' + (recent ? '[data-recent]' : ':not([data-recent])');
 	const searchingTree = () => !results && !!query.trim(); // filtered: every notebook shown open
 
+	// The row of an item: for a note, the one in Recent if the item came from
+	// there, else the tree's (or a search result). Falls back to any row of the
+	// note, for example its Recent row while its notebook is collapsed.
 	function rowFor(it) {
 		if (!it) return null;
-		return list.querySelector(it.kind === 'folder' || it.kind === 'trash'
-			? '.ot-folder[data-id="' + it.id + '"]'
-			: '.ot-note[data-id="' + it.id + '"], .ot-result[data-id="' + it.id + '"]');
+		if (it.kind !== 'note') return list.querySelector('.ot-folder[data-id="' + it.id + '"]');
+		return list.querySelector(noteRowSelector(it.id, !!it.recent) + ', .ot-result[data-id="' + it.id + '"]')
+			|| list.querySelector('.ot-note[data-id="' + it.id + '"]');
 	}
 
 	// The cursor's row, or else the open note's, or else the selected notebook's.
@@ -1188,6 +1378,7 @@
 
 	function itemData(it) {
 		if (it.kind === 'trash') return null;
+		if (it.kind === 'note' && !it.trash) return noteById.get(it.id);
 		const t = it.trash ? state.trash || { folders: [], notes: [] } : state;
 		return (it.kind === 'folder' ? t.folders : t.notes).find(x => x.id === it.id);
 	}
@@ -1216,7 +1407,7 @@
 		paintSelection();
 		scrollRowIntoView(row);
 		clearTimeout(keyOpenTimer);
-		if (it.kind !== 'note' && (it.trash || it.kind === 'trash')) return; // nothing to open in Joplin
+		if (it.kind !== 'note' && (it.trash || it.kind === 'trash' || it.kind === 'recent')) return; // nothing to open in Joplin
 		keyOpenTimer = setTimeout(() => {
 			if (it.kind === 'folder') quietUntil = Date.now() + 1500;
 			send({ name: it.kind === 'note' ? 'openNote' : 'openFolder', id: it.id });
@@ -1233,14 +1424,14 @@
 	// from the anchor, as Shift+click does.
 	function extendSelection(rows, i, step) {
 		const kind = rows[i].dataset.kind;
-		if (kind === 'trash') return; // the Trash node is never selected with others
+		if (kind === 'trash' || kind === 'recent') return; // these nodes are never selected with others
 		const trash = !!rows[i].dataset.trash;
 		if (!anchor || anchor.kind !== kind || !!anchor.trash !== trash) anchor = rowItem(rows[i]);
 		let j = i + step;
 		while (j >= 0 && j < rows.length && (rows[j].dataset.kind !== kind || !!rows[j].dataset.trash !== trash)) j += step;
 		if (j < 0 || j >= rows.length) return;
 		cursor = rowItem(rows[j]);
-		selectRange(cursor);
+		selectRange(cursor, rows[j]);
 		scrollRowIntoView(rows[j]);
 	}
 
@@ -1306,13 +1497,14 @@
 			break;
 		case 'F2': {
 			const data = it && !it.trash && multi.size <= 1 && itemData(it);
-			if (data) startRename({ kind: it.kind, id: it.id, title: data.title });
+			if (data && !isEncrypted(data)) startRename({ kind: it.kind, id: it.id, title: data.title }, cur);
 			break;
 		}
 		case 'Delete':
 		case 'Backspace': {
 			if (e.key === 'Backspace' && !e.metaKey) { handled = false; break; } // Cmd+Backspace on macOS
 			if (it && it.kind === 'trash' && !multi.size) { send({ name: 'emptyTrash' }); break; } // Joplin asks first
+			if (it && it.kind === 'recent' && !multi.size) break;
 			const items = multi.size ? Array.from(multi.values()) : (it ? [it] : []);
 			if (!items.length) break;
 			const refs = items.map(x => ({ kind: x.kind, id: x.id }));
@@ -1380,20 +1572,35 @@
 				paintSelection();
 				return;
 			}
+			// Opened from Recent (a click or the arrows there): highlight it and stay
+			// in Recent. Like Joplin's "All notes", the tree is not expanded to it,
+			// or every collapsed notebook the arrows pass in Recent would open.
+			if (msg.id && cursor && cursor.recent && cursor.kind === 'note' && cursor.id === msg.id) {
+				state.selected = msg.id;
+				followNoteFolder(msg.id);
+				paintSelection();
+				scrollRowIntoView(rowFor(cursor));
+				return;
+			}
 			// A note opened some other way (history, a link) ends the multiselection.
 			if (msg.id !== state.selected) { multi.clear(); anchor = null; }
 			if (msg.id) cursor = { kind: 'note', id: msg.id };
 			state.selected = msg.id;
 			followNoteFolder(msg.id); // an empty notebook selects no note: keep the clicked one
-			pendingReveal = msg.id && tree && !state.notes.some(n => n.id === msg.id) && !trashNote(msg.id) ? msg.id : '';
+			pendingReveal = msg.id && tree && !noteById.has(msg.id) && !trashNote(msg.id) ? msg.id : '';
 			if (msg.id && tree) revealNote(msg.id, false); else paintSelection();
 			// Notebook rows can carry ot-selected too and come first: target the note.
-			scrollRowIntoView(list.querySelector('.ot-note.ot-selected, .ot-result.ot-selected'));
+			scrollRowIntoView(list.querySelector('.ot-note.ot-selected:not([data-recent]), .ot-result.ot-selected'));
 		}
 	});
 
 	tree = T.buildTree([], [], state.sort);
 	renderNav();
 	render();
-	send({ name: 'getTree' }).then(data => setState(data, true));
+	// Retried: if the first request fails, the panel would otherwise stay empty.
+	(function loadTree() {
+		send({ name: 'getTree' }).then(data => {
+			if (data && Array.isArray(data.folders)) setState(data, true); else setTimeout(loadTree, 2000);
+		}).catch(() => setTimeout(loadTree, 2000));
+	})();
 })();

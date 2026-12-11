@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks } = require('../src/panel/tree.js');
+const { visibleNotes, buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes } = require('../src/panel/tree.js');
 
 const folders = [
 	{ id: 'b', title: 'Work', parent_id: '' },
@@ -89,5 +89,29 @@ assert.strictEqual(canDrop(cyc, normalizeDrag(cyc, [{ kind: 'folder', id: 'x' }]
 assert.strictEqual(markdownLinks([{ id: 'n1', title: 'Plan [v2]' }]), '[Plan \\[v2\\]](:/n1)', 'brackets escaped');
 assert.strictEqual(markdownLinks([{ id: 'a', title: '' }, undefined, { id: 'b', title: 'B' }]), '[Untitled](:/a)\n[B](:/b)', 'one per line, unknown skipped');
 assert.strictEqual(markdownLinks([]), '');
+
+// recent notes
+const ids = list => list.map(n => n.id);
+assert.deepStrictEqual(ids(recentNotes(dated, -1)), ['a', 'c', 'b'], 'all, newest first');
+assert.deepStrictEqual(ids(recentNotes(dated, 2)), ['a', 'c'], 'cut to the limit');
+assert.deepStrictEqual(recentNotes(dated, 0), [], 'zero: none');
+assert.deepStrictEqual(ids(recentNotes(dated, 25)), ['a', 'c', 'b'], 'limit above the count');
+assert.deepStrictEqual(ids(dated), ['a', 'b', 'c'], 'input left unsorted');
+assert.deepStrictEqual(ids(recentNotes([{ id: 'y', title: 'B', user_updated_time: 5 }, { id: 'x', title: 'A', user_updated_time: 5 }, { id: 'z', title: 'C' }], -1)), ['x', 'y', 'z'], 'ties by title, no date last');
+
+// to-do options
+const todos = [
+	{ id: 't1', title: 'B open', parent_id: 'b', is_todo: 1, todo_completed: 0, user_updated_time: 1 },
+	{ id: 't2', title: 'A done', parent_id: 'b', is_todo: 1, todo_completed: 5, user_updated_time: 3 },
+	{ id: 't3', title: 'A note', parent_id: 'b', is_todo: 0, todo_completed: 0, user_updated_time: 2 },
+	{ id: 't4', title: 'C open', parent_id: 'b', is_todo: 1, todo_completed: 0, user_updated_time: 4 },
+];
+const inB = (list, sort) => buildTree(folders, list, sort).roots.find(r => r.folder.id === 'b').notes.map(n => n.id);
+assert.deepStrictEqual(inB(todos, { field: 'name' }), ['t2', 't3', 't1', 't4'], 'mixed by default');
+assert.deepStrictEqual(inB(todos, { field: 'name', todosOnTop: true }), ['t1', 't4', 't2', 't3'], 'open to-dos first, then the rest by title');
+assert.deepStrictEqual(inB(todos, { field: 'updated', desc: true, todosOnTop: true }), ['t4', 't1', 't2', 't3'], 'on top keeps the date order');
+assert.strictEqual(visibleNotes(todos, true), todos, 'all shown: same list');
+assert.deepStrictEqual(ids(visibleNotes(todos, false)), ['t1', 't3', 't4'], 'completed to-dos hidden');
+assert.deepStrictEqual(visibleNotes(null, false), []);
 
 console.log('all tree tests passed');
