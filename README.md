@@ -6,6 +6,8 @@ An Obsidian-like file explorer for Joplin. Notebooks and notes appear in one col
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
+> **New in 1.1.1:** fixed a bug where a new note could vanish before you could type in it, and notes that sometimes went missing from the tree.
+>
 > **New in 1.1.0:**
 > - [Recent](#recent) at the top of the tree: your most recently modified notes, newest first, like Joplin's "All notes" sorted by modified time. Choose how many (10, 25, 50, 100 or all) or turn it off in the options. Collapse all and Expand all now include Recent and the Trash.
 > - More in the [right-click menu](#right-click-menu): Duplicate, Switch between note and to-do, Open in new window, Toggle external editing, Copy external link, Export, and Edit notebook (title and icon). Duplicate, Switch, Export and Copy links also work on a multiselection.

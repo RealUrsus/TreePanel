@@ -1285,7 +1285,10 @@
 		recentList = T.recentNotes(shownNotes, state.recent || 0);
 	}
 
-	function setState(data, revealSelected) {
+	// `initial`: the first load. Later pushes don't touch `expanded`: the panel
+	// owns it once loaded, and a push built just before the plugin heard of a
+	// change here (setExpanded) would close a notebook that was just opened.
+	function setState(data, revealSelected, initial) {
 		state = data;
 		if (data.fontSize) applyFontSize(data.fontSize);
 		showIcons = data.showIcons !== false;
@@ -1295,7 +1298,7 @@
 		if (!state.nav) state.nav = { back: false, forward: false };
 		renderNav();
 		renderSync(data.sync);
-		expanded = new Set(data.expanded || []);
+		if (initial) expanded = new Set(data.expanded || []);
 		const sent = data.icons || {};
 		Object.keys(sent).forEach(id => icons.set(id, sent[id]));
 		const known = new Set(state.folders.map(f => f.id));
@@ -1600,7 +1603,7 @@
 	// Retried: if the first request fails, the panel would otherwise stay empty.
 	(function loadTree() {
 		send({ name: 'getTree' }).then(data => {
-			if (data && Array.isArray(data.folders)) setState(data, true); else setTimeout(loadTree, 2000);
+			if (data && Array.isArray(data.folders)) setState(data, true, true); else setTimeout(loadTree, 2000);
 		}).catch(() => setTimeout(loadTree, 2000));
 	})();
 })();

@@ -59,14 +59,19 @@ async function pushNav() {
 	await joplin.views.panels.postMessage(panel, { name: 'nav', nav: history.state() });
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const SETTLE_MS = 300;
 
 let historyReady = false; // false until the startup restore has finished
 let recordTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function noteExists(id: string) {
-	return !!(await fetchNote(id)); // a trashed note counts as gone
+	try {
+		return !!(await fetchNote(id)); // a trashed note counts as gone
+	} catch (e) {
+		console.warn('tree-panel: could not check the note', e);
+		return false;
+	}
 }
 
 // Records the selection only once it has settled. Joplin selects other notes
@@ -102,7 +107,7 @@ async function restoreLastNote() {
 		const ids = await joplin.workspace.selectedNoteIds();
 		const userMoved = ids.length !== 1 || ids[0] !== auto;
 		if (target && !userMoved && target !== auto && await noteExists(target)) {
-			await joplin.commands.execute('openNote', target);
+			await openNote(target);
 		}
 	} catch (e) {
 		console.warn('tree-panel: could not restore last note', e);
@@ -116,13 +121,102 @@ async function navigate(delta: number) {
 	const id = await history.step(delta, noteExists);
 	await saveHistory();
 	await pushNav();
-	if (id) await joplin.commands.execute('openNote', id);
+	if (id) await openNote(id);
+}
+
+// ---- navigation and new notes ------------------------------------------------
+//
+// A note made by Joplin's newNote / newTodo is "provisional" until something
+// is typed: Joplin deletes it for good (not to the Trash) as soon as another
+// note gets selected. Opening a notebook or a note selects one late: the
+// command returns at once, Joplin then loads the note list in the background
+// and ends that with a NOTE_SELECT (for a notebook: its last selected or first
+// note). A new note created in between is deleted by that selection before
+// the user can type. So every navigation the plugin starts is tracked here,
+// and a new note waits until the last one has settled.
+
+const NAV_POLL_MS = 30;
+const NAV_SETTLE_MS = 500; // when the end of Joplin's reload can't be seen
+const NAV_SETTLE_MAX_MS = 2000;
+let navSettled: Promise<void> = Promise.resolve();
+let navSeq = 0;
+
+async function navigationSettled() {
+	for (let p: Promise<void> | undefined; p !== navSettled;) {
+		p = navSettled;
+		await p;
+	}
+}
+
+async function openNote(id: string) {
+	navSeq++;
+	const done = joplin.commands.execute('openNote', id);
+	// Joplin's reload ends by selecting this same note: nothing to watch for.
+	navSettled = done.then(() => sleep(NAV_SETTLE_MS), () => {});
+	await done;
+}
+
+// Waits until Joplin has finished opening notebook `id`. `prior` is the note
+// selection from before. The reload replaces the note list and selects a note
+// in one step, so in the usual case (the selected note was in another
+// notebook) a changed selection is the sign that it is over. Where the
+// selection may come out the same, wait a fixed time instead.
+async function folderSettled(id: string, prior: string[] | null, superseded: ()=> boolean) {
+	const hasNotes = Array.from(notes.values()).some(n => n.parent_id === id);
+	const visible = !!prior && (prior.length
+		? prior.every(n => { const note = notes.get(n); return !!note && note.parent_id !== id; })
+		: hasNotes);
+	const priorKey = JSON.stringify(prior);
+	const deadline = Date.now() + (visible ? NAV_SETTLE_MAX_MS : NAV_SETTLE_MS);
+	while (Date.now() < deadline) {
+		if (superseded()) return; // a later navigation took over
+		if (visible && JSON.stringify(await joplin.workspace.selectedNoteIds()) !== priorKey) return;
+		await sleep(NAV_POLL_MS);
+	}
+}
+
+// Opens a notebook in Joplin. Returns once the command has run; the reload
+// that follows is waited for by navigationSettled().
+async function openFolder(id: string) {
+	const seq = ++navSeq;
+	const run = (async () => {
+		let prior: string[] | null = null;
+		try { prior = await joplin.workspace.selectedNoteIds(); } catch (_e) { /* fixed wait */ }
+		await joplin.commands.execute('openFolder', id);
+		return prior;
+	})();
+	navSettled = run.then(prior => folderSettled(id, prior, () => seq !== navSeq)).catch(() => {});
+	await run;
+}
+
+// New note or to-do, in notebook `folderId` or ('') in Joplin's current one.
+// One at a time, and only after any navigation has settled (see above).
+let creating: Promise<void> = Promise.resolve();
+function newNote(folderId: string, todo: boolean): Promise<void> {
+	creating = creating.then(async () => {
+		await navigationSettled();
+		if (folderId) {
+			if (!folders.has(folderId)) return;
+			// Joplin creates the note in its active notebook. Already there: no
+			// need to open it again (and reload the list).
+			const active = await joplin.workspace.selectedFolder();
+			if (!active || active.id !== folderId) {
+				await openFolder(folderId);
+				await navigationSettled();
+			}
+		}
+		await runCommand(todo ? 'newTodo' : 'newNote');
+	}).catch(e => console.warn('tree-panel: new note failed', e));
+	return creating;
 }
 
 async function fetchAll(path: string[], fields: string[], extra: Record<string, unknown> = {}): Promise<any[]> {
 	const out: any[] = [];
 	for (let page = 1; ; page++) {
-		const r = await joplin.data.get(path, { ...extra, fields, page, limit: 100 });
+		// order_by id: the default order is updated_time, and pages are cut by
+		// offset, so an item saved while the pages are read would move to the end
+		// and push another one over a page boundary, where it is never read.
+		const r = await joplin.data.get(path, { ...extra, fields, page, limit: 100, order_by: 'id' });
 		out.push(...r.items);
 		if (!r.has_more) break;
 	}
@@ -188,12 +282,45 @@ async function loadFolders(): Promise<boolean> {
 	return true;
 }
 
+// Everything that reloads the cache (the poll, a full load, a newly selected
+// note) runs one at a time. Interleaved, a slow full load would replace the
+// cache with rows read before a newer change, and that change would be lost.
+let cacheQueue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(fn: ()=> Promise<T>): Promise<T> {
+	const run = cacheQueue.then(fn);
+	cacheQueue = run.catch(() => {});
+	return run;
+}
+
+// Whether a note was deleted for good after this events cursor. Joplin does
+// that by itself too: a new note left before anything is typed is removed.
+async function noteDeletedSince(cursor: string): Promise<boolean> {
+	for (;;) {
+		const r: any = await joplin.data.get(['events'], { cursor });
+		if (r.items.some((e: any) => e.item_type === 1 && e.type === 3)) return true;
+		cursor = r.cursor;
+		if (!r.has_more) return false;
+	}
+}
+
+// Call through exclusive(), like applyEvents().
 async function loadAll() {
 	await loadFolders();
 	// Fetch first, then swap: a tree pushed meanwhile must not see an empty cache.
 	// One pass for the tree, the Trash and the conflicts: include_deleted adds
 	// the trashed notes, include_conflicts the conflict copies.
-	const rows: any[] = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id'], { include_deleted: 1, include_conflicts: 1 });
+	let rows: any[] = [];
+	for (let attempt = 0; attempt < 3; attempt++) {
+		let before: string | undefined;
+		try { before = (await joplin.data.get(['events'], {})).cursor; } catch (_e) { /* no check */ }
+		rows = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id'], { include_deleted: 1, include_conflicts: 1 });
+		// A row removed while the pages were read shifts the ones after it, and
+		// one of them is skipped: read again. (Added and changed notes are safe:
+		// the poll fetches each of them from its event.)
+		try {
+			if (before === undefined || !await noteDeletedSince(before)) break;
+		} catch (_e) { break; }
+	}
 	notes.clear();
 	trashNotes.clear();
 	conflictNotes.clear();
@@ -216,14 +343,22 @@ function pickNote(n: any): Note {
 	return note as Note;
 }
 
+// Joplin's data API answers "Not Found" (404) for an item that does not exist.
+function isNotFound(e: any): boolean {
+	return !!e && (e.httpCode === 404 || e.code === 404 || /not\s*found/i.test(String(e.message || e)));
+}
+
 // Loads one note by id: { note, trashed }, or null if it does not exist or is
 // a conflict copy. GET notes/:id returns trashed notes like any other, so
 // callers must look at `trashed` (see fetchNote for the tree).
+// Throws on any other failure: a request that failed says nothing about the
+// note, and taking it as "deleted" would drop a live note from the tree.
 async function fetchNoteState(id: string): Promise<{ note: Note; trashed: boolean } | null> {
 	let n: any;
 	try {
 		n = await joplin.data.get(['notes', id], { fields: ONE_NOTE_FIELDS });
-	} catch (_e) {
+	} catch (e) {
+		if (!isNotFound(e)) throw e;
 		conflictNotes.delete(id);
 		return null;
 	}
@@ -519,11 +654,15 @@ async function pushTree() {
 async function ensureSelectedNoteKnown(id: string) {
 	try {
 		if (!id || notes.has(id)) return;
-		const note = await fetchNote(id);
-		if (!note) return;
-		if (!folders.has(note.parent_id)) await loadFolders();
-		notes.set(id, note);
-		await pushTree();
+		const added = await exclusive(async () => {
+			if (notes.has(id)) return false;
+			const note = await fetchNote(id);
+			if (!note) return false;
+			if (!folders.has(note.parent_id)) await loadFolders();
+			notes.set(id, note);
+			return true;
+		});
+		if (added) await pushTree();
 	} catch (e) {
 		console.warn('tree-panel: could not load the selected note', e);
 	}
@@ -712,7 +851,7 @@ async function runCommand(name: string, ...args: any[]): Promise<boolean> {
 	try {
 		await joplin.commands.execute(name, ...args);
 		return true;
-	} catch (e) {
+	} catch (e: any) {
 		console.warn(`tree-panel: ${name} failed`, e);
 		await toast(`${name}: ${e && e.message ? e.message : e}`, ToastType.Error);
 		return false;
@@ -723,11 +862,11 @@ async function runCommand(name: string, ...args: any[]): Promise<boolean> {
 // notebooks and are decrypted.
 function liveNoteIds(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
-	return Array.from(new Set(raw.filter((id: unknown) => typeof id === 'string' && notes.has(id) && !notes.get(id).encryption_applied))) as string[];
+	return Array.from(new Set(raw.filter((id: unknown) => { const n = typeof id === 'string' ? notes.get(id) : undefined; return !!n && !n.encryption_applied; }))) as string[];
 }
 function liveFolderIds(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
-	return Array.from(new Set(raw.filter((id: unknown) => typeof id === 'string' && folders.has(id) && !folders.get(id).encryption_applied))) as string[];
+	return Array.from(new Set(raw.filter((id: unknown) => { const f = typeof id === 'string' ? folders.get(id) : undefined; return !!f && !f.encryption_applied; }))) as string[];
 }
 
 // Formats offered by Export, with Joplin's names for them. They are fixed:
@@ -775,7 +914,7 @@ async function exportFolders(rawIds: unknown, format: unknown) {
 	const dir = await pickExportFolder();
 	if (!dir) return;
 	// exportFolders needs a file path for JEX and a folder for the others.
-	const target = format === 'jex' ? await jexPath(dir, ids.length === 1 ? folders.get(ids[0]).title : '') : dir;
+	const target = format === 'jex' ? await jexPath(dir, ids.length === 1 ? folders.get(ids[0])?.title || '' : '') : dir;
 	if (await runCommand('exportFolders', ids, format, target)) await toast(`Exported ${plural(ids.length, 'notebook')} to ${target}`, ToastType.Success);
 }
 
@@ -813,7 +952,7 @@ function toTrashItems(raw: unknown): ItemRef[] {
 // Reloads everything after a Trash action: restoring or deleting moves many
 // items at once (a notebook takes its contents along).
 async function reloadAfterTrash() {
-	await loadAll();
+	await exclusive(loadAll);
 	await pushTree();
 }
 
@@ -875,7 +1014,14 @@ async function emptyTrash() {
 	}
 }
 
+// Notes with a change event that is not applied yet, with the number of failed
+// attempts to fetch each. The events cursor only moves forward, so without
+// this a poll that fails halfway would lose the changes it had already read.
+const pendingNotes = new Map<string, number>();
+const FETCH_ATTEMPTS = 3;
+
 // Applies changes reported by the events API. Returns true if the tree changed.
+// Call through exclusive().
 async function applyEvents(): Promise<boolean> {
 	let changed = false;
 
@@ -897,31 +1043,45 @@ async function applyEvents(): Promise<boolean> {
 		return changed;
 	}
 
-	const noteChanged = new Set<string>();
 	let local = false;
 	for (;;) {
 		const r: any = await joplin.data.get(['events'], { cursor: eventCursor, fields: EVENT_FIELDS });
 		for (const e of r.items) {
 			if (e.item_type !== 1) continue;
-			noteChanged.add(e.item_id);
+			if (!pendingNotes.has(e.item_id)) pendingNotes.set(e.item_id, 0);
 			if (!local && isLocalEvent(e)) local = true;
 		}
 		eventCursor = r.cursor;
 		if (!r.has_more) break;
 	}
 	if (local) markPending();
-	if (!noteChanged.size) return changed;
+	if (!pendingNotes.size) return changed;
 
 	const sortField = (await resolveSort()).field;
 	const watchUpdated = (await getRecentCount()) !== 0;
 
-	if (noteChanged.size > 50) {
+	if (pendingNotes.size > 50) {
 		await loadAll();
+		pendingNotes.clear();
 		return true;
 	}
 
-	for (const id of noteChanged) {
-		const got = await fetchNoteState(id); // null: deleted for good, or conflict
+	for (const id of Array.from(pendingNotes.keys())) {
+		let got: { note: Note; trashed: boolean } | null; // null: deleted for good, or conflict
+		try {
+			got = await fetchNoteState(id);
+		} catch (e) {
+			// The request failed: the note is as it was. Try again on the next
+			// poll, and give up (take it as gone) only after a few attempts.
+			const attempts = (pendingNotes.get(id) || 0) + 1;
+			if (attempts < FETCH_ATTEMPTS) {
+				pendingNotes.set(id, attempts);
+				console.warn('tree-panel: could not load a changed note, will retry', e);
+				continue;
+			}
+			got = null;
+		}
+		pendingNotes.delete(id);
 		const fresh = got && !got.trashed ? got.note : null;
 		const old = notes.get(id);
 		if (got && got.trashed) {
@@ -1196,8 +1356,8 @@ joplin.plugins.register({
 			switch (msg.name) {
 			case 'getTree': {
 				// A (re)loaded panel has no icons yet: send all of them.
+				await exclusive(loadAll);
 				unsentIcons = new Set(icons.keys());
-				await loadAll();
 				const data = await snapshot();
 				syncSent = JSON.stringify(data.sync);
 				return data;
@@ -1208,14 +1368,14 @@ joplin.plugins.register({
 				return;
 			case 'openNote':
 				if (typeof msg.id !== 'string' || !msg.id) return;
-				await joplin.commands.execute('openNote', msg.id);
+				await openNote(msg.id);
 				if (msg.focusEditor) {
 					// Enter in the tree: go on typing in the note, as from Joplin's note list.
 					try { await joplin.commands.execute('focusElementNoteBody'); } catch (e) { console.warn('tree-panel: could not focus the editor', e); }
 				}
 				return;
 			case 'openFolder':
-				if (typeof msg.id === 'string' && folders.has(msg.id)) await joplin.commands.execute('openFolder', msg.id);
+				if (typeof msg.id === 'string' && folders.has(msg.id)) await openFolder(msg.id);
 				return;
 			case 'newSubFolder':
 				// Joplin's own "New notebook" dialog, with the parent preset.
@@ -1223,11 +1383,10 @@ joplin.plugins.register({
 				return;
 			case 'newNoteIn':
 				if (typeof msg.id !== 'string' || !folders.has(msg.id)) return;
-				await joplin.commands.execute('openFolder', msg.id);
-				await joplin.commands.execute(msg.todo ? 'newTodo' : 'newNote');
+				await newNote(msg.id, !!msg.todo);
 				return;
 			case 'newNote':
-				await joplin.commands.execute(msg.todo ? 'newTodo' : 'newNote');
+				await newNote('', !!msg.todo);
 				return;
 			case 'newFolder':
 				await joplin.commands.execute('newFolder');
@@ -1398,11 +1557,19 @@ joplin.plugins.register({
 			}
 		});
 
+		// Selections can follow each other faster than a new note is fetched:
+		// only the latest one is sent, so an older one can't arrive last.
+		let selectionSeq = 0;
 		await joplin.workspace.onNoteSelectionChange(async (event: { value?: string[] }) => {
-			scheduleRecord();
-			const id = event && Array.isArray(event.value) ? event.value[0] || '' : await selectedNoteId();
-			await ensureSelectedNoteKnown(id);
-			await pushSelected(id);
+			const seq = ++selectionSeq;
+			try {
+				scheduleRecord();
+				const id = event && Array.isArray(event.value) ? event.value[0] || '' : await selectedNoteId();
+				await ensureSelectedNoteKnown(id);
+				if (seq === selectionSeq) await pushSelected(id);
+			} catch (e) {
+				console.warn('tree-panel: selection change failed', e);
+			}
 		});
 
 		await joplin.workspace.onSyncStart(async () => {
@@ -1429,7 +1596,7 @@ joplin.plugins.register({
 			if (busy) return;
 			busy = true;
 			try {
-				if (await applyEvents()) await pushTree();
+				if (await exclusive(applyEvents)) await pushTree();
 				await pushSync(); // also catches sync being set up or turned off in Joplin
 			} catch (e) {
 				console.warn('tree-panel: poll failed', e);
