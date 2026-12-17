@@ -37,6 +37,18 @@
 	// say which one (rowFor, noteRowSelector).
 	const RECENT_ID = 'ot-recent'; // its key in `expanded`; same id as in index.ts
 	let recentList = [];
+	// The Favorites node, above Recent: the notes and notebooks listed in the
+	// plugin's map (state.favorites; null hides the node). Each favorite row
+	// (data-favroot) stands for its target: every action acts on the target,
+	// except Delete / "Remove from Favorites", which only removes the favorite.
+	// The rows inside an expanded favorite notebook are ordinary rows (Delete
+	// sends to the Trash). Every row in the section carries data-fav, so code
+	// that looks a row up must say which section it wants (rowFor, sectionSel).
+	const FAV_ID = 'ot-favorites'; // its key in `expanded`; same id as in index.ts
+	// A favorite notebook's open state is its own, apart from the tree's.
+	const favKey = id => 'fav:' + id;
+	let favList = []; // [{ fav, data, node }] for targets that exist now
+	let favSet = new Set(); // ids of all favorites, shown or not
 	let trashCounts = null;
 	let expanded = new Set();
 	const icons = new Map(); // folder id -> Joplin's icon JSON; the plugin sends only changes
@@ -54,7 +66,10 @@
 	// The row the keyboard acts on ({ kind, id }): the last row clicked, moved
 	// to with the arrows, or the note opened. See "keyboard".
 	let cursor = null;
-	const keyOf = it => it.kind + ':' + it.id;
+	// A favorite row is kept apart from its target's other rows: different actions.
+	const keyOf = it => (it.favRoot ? 'fav:' : '') + it.kind + ':' + it.id;
+	// What a multiselection may hold together: never trashed, favorite and other rows mixed.
+	const groupOf = it => (it.trash ? 'trash' : it.favRoot ? 'fav' : 'live');
 	function followNoteFolder(noteId) {
 		const note = noteId && noteById.get(noteId);
 		if (note && note.parent_id) { selectedFolder = note.parent_id; return; }
@@ -83,11 +98,13 @@
 		syncSynced: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.6 3.3 3.3 0 0 1 .3 6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.2 9.3l1.4 1.4 2.4-2.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		syncPending: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.6 3.3 3.3 0 0 1 .3 6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 11V7.6M6.6 9L8 7.6 9.4 9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		syncError: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.6-.6 3.3 3.3 0 0 1 .3 6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 7.2v2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="11" r=".7" fill="currentColor"/></svg>',
-		// Two sync arrows broken apart, with a gap and a "!" between them.
+		// Two synchronisation arrows broken apart, with a gap and a "!" between them.
 		syncConflict: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M12.9 6.6A5 5 0 0 0 4 4.9M3.1 9.4A5 5 0 0 0 12 11.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M4 2.3v2.6h2.6M12 13.7v-2.6H9.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 5.8v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10.2" r=".7" fill="currentColor"/></svg>',
 		syncing: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M13 8a5 5 0 0 1-8.9 3.1M3 8a5 5 0 0 1 8.9-3.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M12.2 2.4v2.8H9.4M3.8 13.6v-2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		info: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 7.3v3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="5.2" r=".75" fill="currentColor"/></svg>',
 		restore: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 8a5 5 0 1 0 1.5-3.5M3 2.5V5h2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		star: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 2.2l1.75 3.6 3.95.55-2.87 2.77.7 3.93L8 11.2l-3.53 1.85.7-3.93L2.3 6.35l3.95-.55z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
+		starOff: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 2.2l1.75 3.6 3.95.55-2.87 2.77.7 3.93L8 11.2l-3.53 1.85.7-3.93L2.3 6.35l3.95-.55z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M2.5 13.5l11-11" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
 		recent: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		trash: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9L12 4M6.6 6.5v5M9.4 6.5v5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		lock: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="3.5" y="7" width="9" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
@@ -264,6 +281,10 @@
 	header.appendChild(iconButton('Expand all', ICON.expand, () => {
 		state.folders.forEach(f => expanded.add(f.id));
 		if (state.recent) expanded.add(RECENT_ID);
+		if (state.favorites) {
+			expanded.add(FAV_ID);
+			state.favorites.forEach(f => { if (f.type === 'folder') expanded.add(favKey(f.id)); });
+		}
 		if (state.trash) {
 			expanded.add(TRASH_ID);
 			state.trash.folders.forEach(f => expanded.add(f.id));
@@ -271,10 +292,10 @@
 		persistExpanded();
 		render();
 	}));
-	// Sync button, last on the toolbar: Joplin's own Synchronise command. The
-	// plugin decides the state; a running sync shows a spinning icon.
+	// Synchronisation button, last on the toolbar: Joplin's own Synchronise command. The
+	// plugin decides the state; a running synchronisation shows a spinning icon.
 	const SYNC_ICONS = { synced: ICON.syncSynced, pending: ICON.syncPending, error: ICON.syncError, syncing: ICON.syncing };
-	// Conflict icon: a separate marker just before the sync button, shown only
+	// Conflict icon: a separate marker just before the synchronisation button, shown only
 	// while there are synchronisation conflicts. The hover lists them; a click
 	// opens the first one (Joplin shows a conflict copy like any note).
 	let firstConflict = '';
@@ -326,7 +347,7 @@
 				: status === 'error' ? 'The last synchronisation failed'
 					: 'Not synchronised';
 		const last = s.last ? new Date(s.last).toLocaleString() : 'unknown';
-		syncBtn.title = label + '\nLast successful sync: ' + last + (s.syncing ? '' : '\nClick to synchronise');
+		syncBtn.title = label + '\nLast successful synchronisation: ' + last + (s.syncing ? '' : '\nClick to synchronise');
 	}
 	renderSync(null);
 	const searchBar = el('div', 'ot-searchwrap ot-searchbar');
@@ -458,7 +479,7 @@
 		}
 		const one = [{ kind: item.kind, id: item.id }];
 		if (item.kind === 'note') {
-			add(ICON.newWindow, 'Open in new window', '', () => send({ name: 'openInNewWindow', id: item.id }));
+			if (!encrypted) add(ICON.newWindow, 'Open in new window', '', () => send({ name: 'openInNewWindow', id: item.id }));
 			// Joplin's toggle: starts external editing, or stops it if it runs.
 			if (!encrypted) add(ICON.external, 'Toggle external editing', '', () => send({ name: 'externalEdit', id: item.id }));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
@@ -473,16 +494,26 @@
 				add(ICON.duplicate, 'Duplicate', '', () => send({ name: 'duplicateNotes', ids: [item.id] }));
 				add(ICON.switchType, data && data.is_todo ? 'Switch to note' : 'Switch to to-do', '', () => send({ name: 'toggleNoteType', ids: [item.id] }));
 			}
-			add(ICON.tag, 'Edit tags…', '', () => send({ name: 'setTags', ids: [item.id] }));
+			if (!encrypted) add(ICON.tag, 'Edit tags…', '', () => send({ name: 'setTags', ids: [item.id] }));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, [item.id]);
 			if (!encrypted) add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'note', [item.id], () => showContextMenu(x, y, item, row)));
-			add(ICON.info, 'Note properties…', '', () => send({ name: 'noteProperties', id: item.id }));
+			if (!encrypted) add(ICON.info, 'Note properties…', '', () => send({ name: 'noteProperties', id: item.id }));
 		} else if (!encrypted) {
 			add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'folder', [item.id], () => showContextMenu(x, y, item, row)));
 		}
-		add(ICON.trash, 'Delete', 'ot-danger', () => send({ name: 'delete', items: one }));
+		if (state.favorites) ctx.appendChild(el('div', 'ot-ctxsep'));
+		addFavoriteItem(add, item);
+		// A favorite row: Delete would mean the target, so only the favorite goes.
+		if (!item.favRoot) add(ICON.trash, 'Delete', 'ot-danger', () => send({ name: 'delete', items: one }));
 		placeMenu(x, y);
+	}
+
+	// "Add to Favorites" or "Remove from Favorites", when Favorites are shown.
+	function addFavoriteItem(add, item) {
+		if (!state.favorites) return;
+		if (item.favRoot || favSet.has(item.id)) add(ICON.starOff, 'Remove from Favorites', '', () => send({ name: 'favRemove', ids: [item.id] }));
+		else add(ICON.star, 'Add to Favorites', '', () => send({ name: 'favAdd', items: [{ kind: item.kind, id: item.id }] }));
 	}
 
 	// Joplin's external link: opens the note from another application.
@@ -548,7 +579,7 @@
 				add(ICON.duplicate, 'Duplicate ' + notes(plainNotes.length), '', () => send({ name: 'duplicateNotes', ids: plainNotes }));
 				add(ICON.switchType, 'Switch between note and to-do', '', () => send({ name: 'toggleNoteType', ids: plainNotes }));
 			}
-			add(ICON.tag, noteIds.length === 1 ? 'Edit tags…' : 'Edit tags of ' + noteIds.length + ' notes…', '', () => send({ name: 'setTags', ids: noteIds }));
+			if (plainNotes.length) add(ICON.tag, plainNotes.length === 1 ? 'Edit tags…' : 'Edit tags of ' + plainNotes.length + ' notes…', '', () => send({ name: 'setTags', ids: plainNotes }));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, noteIds);
 		}
@@ -557,7 +588,16 @@
 		if (plainNotes.length) add(ICON.exportIt, 'Export ' + notes(plainNotes.length), 'ot-submenu', () => showExportMenu(x, y, 'note', plainNotes, reopen));
 		if (plainFolders.length) add(ICON.exportIt, 'Export ' + (plainFolders.length === 1 ? 'notebook' : plainFolders.length + ' notebooks'), 'ot-submenu', () => showExportMenu(x, y, 'folder', plainFolders, reopen));
 		if (plain.length) add(ICON.move, 'Move ' + plain.length + ' items to notebook…', '', () => openMovePicker(plain));
-		add(ICON.trash, 'Delete ' + n + ' items', 'ot-danger', () => send({ name: 'delete', items }));
+		if (state.favorites) ctx.appendChild(el('div', 'ot-ctxsep'));
+		if (items[0].favRoot) {
+			// Favorite rows (never mixed with others, see groupOf): only the favorites go.
+			add(ICON.starOff, 'Remove ' + n + ' from Favorites', '', () => send({ name: 'favRemove', ids: items.map(it => it.id) }));
+			placeMenu(x, y);
+			return;
+		}
+		const toAdd = state.favorites ? items.filter(it => !favSet.has(it.id)) : [];
+		if (toAdd.length) add(ICON.star, 'Add ' + (toAdd.length === 1 ? '1 item' : toAdd.length + ' items') + ' to Favorites', '', () => send({ name: 'favAdd', items: toAdd.map(it => ({ kind: it.kind, id: it.id })) }));
+		add(ICON.trash, 'Delete ' + n + ' items', 'ot-danger', () => send({ name: 'delete', items: items.map(it => ({ kind: it.kind, id: it.id })) }));
 		placeMenu(x, y);
 	}
 
@@ -647,6 +687,8 @@
 		row.dataset.kind = item.kind;
 		if (item.trash) row.dataset.trash = '1';
 		if (item.recent) row.dataset.recent = '1';
+		if (item.fav) row.dataset.fav = '1';
+		if (item.favRoot) row.dataset.favroot = '1';
 		row.draggable = !item.trash && item.kind !== 'trash'; // see "drag and drop"
 		row.addEventListener('contextmenu', e => {
 			e.preventDefault();
@@ -718,7 +760,7 @@
 	// The items a drag starting on this row carries.
 	// A selected row drags the whole multiselection; any other row only itself.
 	function dragItemsFor(row) {
-		const item = { kind: row.dataset.kind, id: row.dataset.id };
+		const item = rowItem(row);
 		return multi.has(keyOf(item)) ? Array.from(multi.values()) : [item];
 	}
 
@@ -731,10 +773,13 @@
 	}
 
 	function paintDropTarget(target) {
-		list.querySelectorAll('.ot-droptarget').forEach(r => r.classList.remove('ot-droptarget'));
-		list.classList.toggle('ot-droproot', !!target && !target.id);
-		if (target && target.id) {
-			const row = list.querySelector('.ot-folder[data-id="' + target.id + '"]');
+		list.querySelectorAll('.ot-droptarget, .ot-dropbefore').forEach(r => r.classList.remove('ot-droptarget', 'ot-dropbefore'));
+		list.classList.toggle('ot-droproot', !!target && !target.fav && !target.id);
+		if (target && target.fav) {
+			// On a favorite: goes before it. On the Favorites header: at the end.
+			target.row.classList.add(target.beforeId ? 'ot-dropbefore' : 'ot-droptarget');
+		} else if (target && target.id) {
+			const row = target.row || list.querySelector('.ot-folder[data-id="' + target.id + '"]' + sectionSel({}));
 			if (row) row.classList.add('ot-droptarget');
 		}
 	}
@@ -762,6 +807,10 @@
 		if (t.closest('.ot-header')) return { id: '' };
 		if (!list.contains(t) || results) return null;
 		const row = t.closest('.ot-row');
+		// Favorites: the header adds at the end, a favorite row places before it.
+		if (row && row.dataset.kind === 'favorites') return { fav: true, beforeId: null, row };
+		if (row && row.dataset.favroot) return { fav: true, beforeId: row.dataset.id, row };
+		if (row && row.dataset.fav) return null; // inside a favorite notebook: a list, not a place
 		if (row && row.dataset.kind === 'trash') return { id: TRASH_ID, row, trash: true }; // drop = delete
 		if (row && row.dataset.trash) return null; // nothing goes into trashed notebooks
 		if (row && (row.dataset.recent || row.dataset.kind === 'recent')) return null; // Recent is a list, not a place
@@ -791,10 +840,14 @@
 		const row = e.target.closest && e.target.closest('[data-kind]');
 		if (!row || editing) { e.preventDefault(); return; }
 		closeContextMenu();
+		const picked = dragItemsFor(row);
+		// Favorite rows only reorder (or become links in the editor); their
+		// targets never move from here.
+		const fav = !!picked[0].favRoot;
 		// Items not decrypted yet stay where they are (as with Move).
-		const items = T.normalizeDrag(tree, dragItemsFor(row).filter(it => !encryptedItem(it)), state.notes);
+		const items = fav ? picked.filter(it => favSet.has(it.id)) : T.normalizeDrag(tree, picked.filter(it => !encryptedItem(it)), state.notes);
 		if (!items.length) { e.preventDefault(); return; }
-		drag = { items };
+		drag = { items, fav };
 		const dt = e.dataTransfer;
 		dt.setData(DRAG_TYPE, JSON.stringify(items.map(it => ({ kind: it.kind, id: it.id }))));
 		// Notes: the format Joplin's note list uses, which its editor turns into
@@ -813,14 +866,14 @@
 	document.addEventListener('dragover', e => {
 		if (!ours(e)) return; // not ours: no drop allowed
 		const target = dropTargetFor(e);
-		const ok = !!target && (target.trash ? drag.items.length > 0 : T.canDrop(tree, drag.items, target.id));
+		const ok = canDropOn(target);
 		if (ok) {
 			e.preventDefault();
 			e.dataTransfer.dropEffect = 'move';
 		}
 		paintDropTarget(ok ? target : null);
 		const row = ok && target.row;
-		scheduleExpand(row && !target.trash && !query.trim() && !expanded.has(target.id) ? target.id : '');
+		scheduleExpand(row && !target.trash && !target.fav && !query.trim() && !expanded.has(target.id) ? target.id : '');
 		// Scroll when the pointer is near the top or bottom of the tree.
 		const r = list.getBoundingClientRect();
 		if (e.clientX >= r.left && e.clientX <= r.right) {
@@ -828,6 +881,15 @@
 			else if (e.clientY > r.bottom - SCROLL_EDGE && e.clientY <= r.bottom) list.scrollTop += 12;
 		}
 	});
+
+	// Whether the current drag can be dropped on `target` (from dropTargetFor).
+	function canDropOn(target) {
+		if (!target || !drag) return false;
+		// Favorites take favorites (reorder) and items not there yet (add).
+		if (target.fav) return drag.fav || drag.items.some(it => !favSet.has(it.id));
+		if (drag.fav) return false; // a favorite never moves or deletes its target
+		return target.trash ? drag.items.length > 0 : T.canDrop(tree, drag.items, target.id);
+	}
 
 	document.addEventListener('dragleave', e => {
 		if (drag && !e.relatedTarget) { paintDropTarget(null); scheduleExpand(''); } // left the panel
@@ -841,14 +903,21 @@
 		if (!ours(e)) return;
 		e.preventDefault();
 		const target = dropTargetFor(e);
+		const ok = canDropOn(target);
 		const items = drag.items;
+		const fav = drag.fav;
 		endDrag();
-		if (target && target.trash) {
+		if (!ok) return;
+		if (target.fav) {
+			if (fav) send({ name: 'favMove', ids: items.map(it => it.id), beforeId: target.beforeId });
+			else send({ name: 'favAdd', items: items.map(it => ({ kind: it.kind, id: it.id })), beforeId: target.beforeId });
+			return;
+		}
+		if (target.trash) {
 			// Same as Delete: to Joplin's Trash, after the plugin's confirm.
 			send({ name: 'delete', items: items.map(it => ({ kind: it.kind, id: it.id })) });
 			return;
 		}
-		if (!target || !T.canDrop(tree, items, target.id)) return;
 		send({ name: 'move', items: items.map(it => ({ kind: it.kind, id: it.id })), targetId: target.id });
 	});
 
@@ -865,7 +934,8 @@
 		span.appendChild(document.createTextNode(text.slice(i + q.length)));
 	}
 
-	function noteRow(note, inTrash, inRecent) {
+	// `fav`: { root } for a row in the Favorites section (root: the favorite itself).
+	function noteRow(note, inTrash, inRecent, fav) {
 		const row = el('div', 'ot-row ot-note' + (note.id === state.selected ? ' ot-selected' : ''));
 		row.dataset.id = note.id;
 		const text = el('span', 'ot-label');
@@ -885,7 +955,7 @@
 			if (selectedFolder !== folder) { selectedFolder = folder; paintSelection(); }
 			send({ name: 'openNote', id: note.id });
 		});
-		attachContextMenu(row, { kind: 'note', id: note.id, title: note.title, trash: !!inTrash, recent: !!inRecent });
+		attachContextMenu(row, { kind: 'note', id: note.id, title: note.title, trash: !!inTrash, recent: !!inRecent, fav: !!fav, favRoot: !!(fav && fav.root) });
 		return row;
 	}
 
@@ -967,9 +1037,11 @@
 		return counts.get(folderId) || 0;
 	}
 
-	function folderItem(node, searching, inTrash) {
+	function folderItem(node, searching, inTrash, fav) {
 		const id = node.folder.id;
-		const isOpen = searching || expanded.has(id);
+		const favRoot = !!(fav && fav.root);
+		const openKey = favRoot ? favKey(id) : id; // a favorite opens on its own
+		const isOpen = searching || expanded.has(openKey);
 		const item = el('div', 'ot-item');
 		const row = el('div', 'ot-row ot-folder' + (isOpen ? ' ot-open' : '') + (id === selectedFolder ? ' ot-selected' : ''));
 		row.dataset.id = id;
@@ -977,7 +1049,7 @@
 		chevron.addEventListener('click', e => {
 			e.stopPropagation();
 			if (searching) return;
-			if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
+			if (expanded.has(openKey)) expanded.delete(openKey); else expanded.add(openKey);
 			persistExpanded();
 			render();
 		});
@@ -995,8 +1067,8 @@
 		// expands it. The arrow collapses and expands.
 		row.addEventListener('click', () => {
 			selectedFolder = id;
-			if (!searching && !expanded.has(id)) {
-				expanded.add(id);
+			if (!searching && !expanded.has(openKey)) {
+				expanded.add(openKey);
 				persistExpanded();
 				render();
 			} else {
@@ -1004,13 +1076,15 @@
 			}
 			if (!inTrash) send({ name: 'openFolder', id }); // Joplin can't open a trashed notebook
 		});
-		attachContextMenu(row, { kind: 'folder', id, title: node.folder.title, trash: !!inTrash });
+		attachContextMenu(row, { kind: 'folder', id, title: node.folder.title, trash: !!inTrash, fav: !!fav, favRoot });
 		item.appendChild(row);
 
 		if (isOpen) {
 			const children = el('div', 'ot-children');
-			node.folders.forEach(c => children.appendChild(folderItem(c, searching, inTrash)));
-			node.notes.forEach(n => children.appendChild(noteRow(n, inTrash)));
+			// Inside a favorite notebook: ordinary rows, but still in the section.
+			const inner = fav ? { root: false } : undefined;
+			node.folders.forEach(c => children.appendChild(folderItem(c, searching, inTrash, inner)));
+			node.notes.forEach(n => children.appendChild(noteRow(n, inTrash, false, inner)));
 			item.appendChild(children);
 		}
 		return item;
@@ -1059,6 +1133,42 @@
 			const children = el('div', 'ot-children');
 			trashTree.roots.forEach(c => children.appendChild(folderItem(c, false, true)));
 			trashTree.rootNotes.forEach(n => children.appendChild(noteRow(n, true)));
+			item.appendChild(children);
+		}
+		return item;
+	}
+
+	// The Favorites node: first, above Recent, with a star icon. Its rows stand
+	// for their targets (current title, icon, to-do state); a favorite notebook
+	// expands to show its contents. Favorites keep the order of the map; drop
+	// items on the header to add them, drag favorites to reorder.
+	function favoritesItem() {
+		const isOpen = expanded.has(FAV_ID);
+		const item = el('div', 'ot-item ot-favitem');
+		const row = el('div', 'ot-row ot-folder ot-favorites' + (isOpen ? ' ot-open' : '') + (selectedFolder === FAV_ID ? ' ot-selected' : ''));
+		row.dataset.id = FAV_ID;
+		row.dataset.kind = 'favorites';
+		const empty = !favList.length;
+		const chevron = el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron);
+		chevron.addEventListener('click', e => {
+			e.stopPropagation();
+			setOpen(FAV_ID, !expanded.has(FAV_ID));
+		});
+		row.appendChild(chevron);
+		row.appendChild(el('span', 'ot-foldericon ot-favicon', ICON.star));
+		row.appendChild(el('span', 'ot-label', 'Favorites'));
+		row.title = empty ? 'Right-click a note or notebook > Add to Favorites, or drop it here' : '';
+		row.addEventListener('click', () => {
+			selectedFolder = FAV_ID;
+			if (!expanded.has(FAV_ID) && !empty) setOpen(FAV_ID, true); else paintSelection();
+		});
+		row.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); closeContextMenu(); });
+		item.appendChild(row);
+		if (isOpen && !empty) {
+			const children = el('div', 'ot-children');
+			for (const f of favList) {
+				children.appendChild(f.node ? folderItem(f.node, false, false, { root: true }) : noteRow(f.data, false, false, { root: true }));
+			}
 			item.appendChild(children);
 		}
 		return item;
@@ -1143,10 +1253,10 @@
 	// Ctrl/Cmd+click: adds or removes one item without opening it. The first
 	// one also takes the open note, as in Joplin's note list.
 	function toggleMulti(item) {
-		// Trashed and other items have different actions: never mix them.
-		if (Array.from(multi.values()).some(it => !!it.trash !== !!item.trash)) multi.clear();
+		// Trashed, favorite and other items have different actions: never mix them.
+		if (Array.from(multi.values()).some(it => groupOf(it) !== groupOf(item))) multi.clear();
 		const openRow = state.selected && list.querySelector('.ot-note[data-id="' + state.selected + '"], .ot-result[data-id="' + state.selected + '"]');
-		if (!multi.size && openRow && !(item.kind === 'note' && item.id === state.selected) && !!openRow.dataset.trash === !!item.trash) {
+		if (!multi.size && openRow && !item.favRoot && !(item.kind === 'note' && item.id === state.selected) && !!openRow.dataset.trash === !!item.trash) {
 			multi.set(keyOf({ kind: 'note', id: state.selected }), { kind: 'note', id: state.selected, trash: !!item.trash });
 		}
 		const k = keyOf(item);
@@ -1161,7 +1271,7 @@
 	// Works on rows, not ids: a note can have a row in Recent and one in the
 	// tree, and the range runs between the two rows actually clicked.
 	function selectRange(item, row) {
-		const rows = Array.from(list.querySelectorAll('[data-kind="' + item.kind + '"]' + (item.trash ? '[data-trash]' : ':not([data-trash])')));
+		const rows = Array.from(list.querySelectorAll('[data-kind="' + item.kind + '"]' + (item.trash ? '[data-trash]' : ':not([data-trash])') + (item.favRoot ? '[data-favroot]' : ':not([data-favroot])')));
 		const b = rows.indexOf(row || rowFor(item));
 		if (b < 0) return;
 		const from = anchor && anchor.kind === item.kind ? anchor : (item.kind === 'note' ? state.selected && { kind: 'note', id: state.selected } : selectedFolder && { kind: 'folder', id: selectedFolder });
@@ -1183,7 +1293,7 @@
 		if (!row || editing || e.target.closest('.ot-chevron')) return;
 		const item = rowItem(row);
 		cursor = item;
-		if (item.kind === 'trash' || item.kind === 'recent') { clearMulti(); anchor = null; paintCursor(); return; } // never part of a selection
+		if (isSectionHeader(item)) { clearMulti(); anchor = null; paintCursor(); return; } // never part of a selection
 		if (e.ctrlKey || e.metaKey || e.shiftKey) {
 			e.stopPropagation();
 			e.preventDefault();
@@ -1195,13 +1305,13 @@
 		paintCursor();
 	}, true);
 
-	// Drops items that no longer exist (deleted, trashed, moved away by sync).
+	// Drops items that no longer exist (deleted, trashed, moved away by synchronisation).
 	function pruneMulti() {
 		const t = state.trash || { folders: [], notes: [] };
 		const folderIds = new Set((multiTrash() ? t.folders : state.folders).map(f => f.id));
 		const noteIds = new Set((multiTrash() ? t.notes : state.notes).map(n => n.id));
 		for (const [k, it] of Array.from(multi)) {
-			if (!(it.kind === 'folder' ? folderIds : noteIds).has(it.id)) multi.delete(k);
+			if (!(it.kind === 'folder' ? folderIds : noteIds).has(it.id) || (it.favRoot && !favSet.has(it.id))) multi.delete(k);
 		}
 	}
 	const multiTrash = () => Array.from(multi.values()).some(it => it.trash);
@@ -1212,15 +1322,15 @@
 		list.querySelectorAll('.ot-selected, .ot-multi').forEach(r => r.classList.remove('ot-selected', 'ot-multi'));
 		if (multi.size) {
 			list.querySelectorAll('[data-kind]').forEach(r => {
-				if (multi.has(keyOf({ kind: r.dataset.kind, id: r.dataset.id }))) r.classList.add('ot-multi');
+				if (multi.has(keyOf(rowItem(r)))) r.classList.add('ot-multi');
 			});
 		} else {
 			if (state.selected) {
 				list.querySelectorAll('.ot-note[data-id="' + state.selected + '"], .ot-result[data-id="' + state.selected + '"]')
 					.forEach(r => r.classList.add('ot-selected'));
 			}
-			const folderRow = selectedFolder && list.querySelector('.ot-folder[data-id="' + selectedFolder + '"]');
-			if (folderRow) folderRow.classList.add('ot-selected');
+			// Every row of the notebook: it can be in the tree and in Favorites.
+			if (selectedFolder) list.querySelectorAll('.ot-folder[data-id="' + selectedFolder + '"]').forEach(r => r.classList.add('ot-selected'));
 		}
 		paintCursor();
 	}
@@ -1246,6 +1356,7 @@
 		const wrap = el('div', 'ot-tree');
 		// First, where Joplin's sidebar has "All notes". Left out while filtering:
 		// the filtered tree already shows every match in its notebook.
+		if (state.favorites && !searching) wrap.appendChild(favoritesItem());
 		if (state.recent && !searching) wrap.appendChild(recentItem());
 		view.roots.forEach(r => wrap.appendChild(folderItem(r, searching)));
 		view.rootNotes.forEach(n => wrap.appendChild(noteRow(n)));
@@ -1283,6 +1394,14 @@
 		tree = T.buildTree(state.folders, shownNotes, treeSort()); counts = null;
 		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, treeSort()) : null; trashCounts = null;
 		recentList = T.recentNotes(shownNotes, state.recent || 0);
+		// Favorites whose target exists now. A target in the Trash, gone, or not
+		// synchronised yet is not shown; its record stays in the map.
+		favSet = new Set((state.favorites || []).map(f => f.id));
+		favList = (state.favorites || []).map(f => {
+			if (f.type === 'folder') { const node = tree.nodes.get(f.id); return node ? { fav: f, data: node.folder, node } : null; }
+			const data = noteById.get(f.id);
+			return data ? { fav: f, data, node: null } : null;
+		}).filter(Boolean);
 	}
 
 	// `initial`: the first load. Later pushes don't touch `expanded`: the panel
@@ -1308,7 +1427,7 @@
 		pruneMulti();
 		followNoteFolder(state.selected); // also picks up a note moved to another notebook
 		const inTrash = id => !!trashTree && (id === TRASH_ID || trashTree.nodes.has(id));
-		const isRecent = id => id === RECENT_ID && !!state.recent;
+		const isRecent = id => (id === RECENT_ID && !!state.recent) || (id === FAV_ID && !!state.favorites);
 		if (selectedFolder && !tree.nodes.has(selectedFolder) && !inTrash(selectedFolder) && !isRecent(selectedFolder)) selectedFolder = '';
 		if (pendingReveal && (noteById.has(pendingReveal) || trashNote(pendingReveal))) {
 			revealSelected = true; // the note we could not show earlier has arrived
@@ -1329,7 +1448,7 @@
 		}
 		if (added) persistExpanded();
 		if (doRender || added) render(); else paintSelection();
-		scrollRowIntoView(list.querySelector(noteRowSelector(noteId, false)));
+		scrollRowIntoView(list.querySelector(noteRowSelector(noteId, {})));
 	}
 
 	// ---- keyboard ---------------------------------------------------------
@@ -1351,10 +1470,21 @@
 		const it = { kind: row.dataset.kind, id: row.dataset.id };
 		if (row.dataset.trash) it.trash = true;
 		if (row.dataset.recent) it.recent = true;
+		if (row.dataset.fav) it.fav = true;
+		if (row.dataset.favroot) it.favRoot = true;
 		return it;
 	}
-	// A note's row in the tree (recent = false) or in Recent (recent = true).
-	const noteRowSelector = (id, recent) => '.ot-note[data-id="' + id + '"]' + (recent ? '[data-recent]' : ':not([data-recent])');
+	// The part of a row selector that picks an item's section: Recent, a
+	// favorite, inside a favorite notebook, or the tree itself.
+	function sectionSel(it) {
+		if (it.recent) return '[data-recent]';
+		if (it.favRoot) return '[data-favroot]';
+		if (it.fav) return '[data-fav]:not([data-favroot])';
+		return ':not([data-recent]):not([data-fav])';
+	}
+	// A note's row in the section `where` ({ recent, fav, favRoot }; {} = the tree).
+	const noteRowSelector = (id, where) => '.ot-note[data-id="' + id + '"]' + sectionSel(where);
+	const isSectionHeader = it => it.kind === 'trash' || it.kind === 'recent' || it.kind === 'favorites';
 	const searchingTree = () => !results && !!query.trim(); // filtered: every notebook shown open
 
 	// The row of an item: for a note, the one in Recent if the item came from
@@ -1362,8 +1492,11 @@
 	// note, for example its Recent row while its notebook is collapsed.
 	function rowFor(it) {
 		if (!it) return null;
-		if (it.kind !== 'note') return list.querySelector('.ot-folder[data-id="' + it.id + '"]');
-		return list.querySelector(noteRowSelector(it.id, !!it.recent) + ', .ot-result[data-id="' + it.id + '"]')
+		if (it.kind !== 'note') {
+			return list.querySelector('.ot-folder[data-id="' + it.id + '"]' + sectionSel(it))
+				|| list.querySelector('.ot-folder[data-id="' + it.id + '"]');
+		}
+		return list.querySelector(noteRowSelector(it.id, it) + ', .ot-result[data-id="' + it.id + '"]')
 			|| list.querySelector('.ot-note[data-id="' + it.id + '"]');
 	}
 
@@ -1410,12 +1543,15 @@
 		paintSelection();
 		scrollRowIntoView(row);
 		clearTimeout(keyOpenTimer);
-		if (it.kind !== 'note' && (it.trash || it.kind === 'trash' || it.kind === 'recent')) return; // nothing to open in Joplin
+		if (it.kind !== 'note' && (it.trash || isSectionHeader(it))) return; // nothing to open in Joplin
 		keyOpenTimer = setTimeout(() => {
 			if (it.kind === 'folder') quietUntil = Date.now() + 1500;
 			send({ name: it.kind === 'note' ? 'openNote' : 'openFolder', id: it.id });
 		}, KEY_OPEN_DELAY);
 	}
+
+	// The key of a row's open state: a favorite notebook has its own.
+	const openKeyOf = it => (it.favRoot && it.kind === 'folder' ? favKey(it.id) : it.id);
 
 	function setOpen(id, open) {
 		if (open) expanded.add(id); else expanded.delete(id);
@@ -1427,11 +1563,11 @@
 	// from the anchor, as Shift+click does.
 	function extendSelection(rows, i, step) {
 		const kind = rows[i].dataset.kind;
-		if (kind === 'trash' || kind === 'recent') return; // these nodes are never selected with others
-		const trash = !!rows[i].dataset.trash;
-		if (!anchor || anchor.kind !== kind || !!anchor.trash !== trash) anchor = rowItem(rows[i]);
+		if (kind === 'trash' || kind === 'recent' || kind === 'favorites') return; // these nodes are never selected with others
+		const group = groupOf(rowItem(rows[i]));
+		if (!anchor || anchor.kind !== kind || groupOf(anchor) !== group) anchor = rowItem(rows[i]);
 		let j = i + step;
-		while (j >= 0 && j < rows.length && (rows[j].dataset.kind !== kind || !!rows[j].dataset.trash !== trash)) j += step;
+		while (j >= 0 && j < rows.length && (rows[j].dataset.kind !== kind || groupOf(rowItem(rows[j])) !== group)) j += step;
 		if (j < 0 || j >= rows.length) return;
 		cursor = rowItem(rows[j]);
 		selectRange(cursor, rows[j]);
@@ -1481,12 +1617,12 @@
 		case 'End': moveTo(rows[rows.length - 1]); break;
 		case 'ArrowRight':
 			if (!it || it.kind === 'note' || results) break;
-			if (!searchingTree() && !expanded.has(it.id)) setOpen(it.id, true);
+			if (!searchingTree() && !expanded.has(openKeyOf(it))) setOpen(openKeyOf(it), true);
 			else if (rows[i + 1] && cur.parentElement.contains(rows[i + 1])) moveTo(rows[i + 1]); // first child
 			break;
 		case 'ArrowLeft':
 			if (!it || results) break;
-			if (it.kind !== 'note' && !searchingTree() && expanded.has(it.id)) { setOpen(it.id, false); break; }
+			if (it.kind !== 'note' && !searchingTree() && expanded.has(openKeyOf(it))) { setOpen(openKeyOf(it), false); break; }
 			moveTo(parentRow(cur));
 			break;
 		case 'Enter':
@@ -1495,7 +1631,7 @@
 				clearTimeout(keyOpenTimer);
 				send({ name: 'openNote', id: it.id, focusEditor: !it.trash }); // a trashed note is read-only
 			} else if (!results && !searchingTree()) {
-				setOpen(it.id, !expanded.has(it.id));
+				setOpen(openKeyOf(it), !expanded.has(openKeyOf(it)));
 			}
 			break;
 		case 'F2': {
@@ -1507,9 +1643,11 @@
 		case 'Backspace': {
 			if (e.key === 'Backspace' && !e.metaKey) { handled = false; break; } // Cmd+Backspace on macOS
 			if (it && it.kind === 'trash' && !multi.size) { send({ name: 'emptyTrash' }); break; } // Joplin asks first
-			if (it && it.kind === 'recent' && !multi.size) break;
+			if (it && (it.kind === 'recent' || it.kind === 'favorites') && !multi.size) break;
 			const items = multi.size ? Array.from(multi.values()) : (it ? [it] : []);
 			if (!items.length) break;
+			// A favorite: only the favorite goes, never its target (no question asked).
+			if (items[0].favRoot) { send({ name: 'favRemove', ids: items.map(x => x.id) }); break; }
 			const refs = items.map(x => ({ kind: x.kind, id: x.id }));
 			// In the Trash, Delete means for good (the plugin or Joplin asks first).
 			send({ name: items[0].trash ? 'deletePermanently' : 'delete', items: refs });
@@ -1575,16 +1713,20 @@
 				paintSelection();
 				return;
 			}
-			// Opened from Recent (a click or the arrows there): highlight it and stay
-			// in Recent. Like Joplin's "All notes", the tree is not expanded to it,
+			// Opened from Recent or Favorites (a click or the arrows there): highlight
+			// it and stay there. Like Joplin's "All notes", the tree is not expanded to it,
 			// or every collapsed notebook the arrows pass in Recent would open.
-			if (msg.id && cursor && cursor.recent && cursor.kind === 'note' && cursor.id === msg.id) {
+			if (msg.id && cursor && (cursor.recent || cursor.fav) && cursor.kind === 'note' && cursor.id === msg.id) {
 				state.selected = msg.id;
 				followNoteFolder(msg.id);
 				paintSelection();
 				scrollRowIntoView(rowFor(cursor));
 				return;
 			}
+			// A new note (one the tree doesn't know yet): an arrow-key open still
+			// waiting would select the previous note again, and Joplin would
+			// delete the new one. The new note keeps the focus.
+			if (msg.id && !noteById.has(msg.id)) clearTimeout(keyOpenTimer);
 			// A note opened some other way (history, a link) ends the multiselection.
 			if (msg.id !== state.selected) { multi.clear(); anchor = null; }
 			if (msg.id) cursor = { kind: 'note', id: msg.id };
@@ -1593,7 +1735,7 @@
 			pendingReveal = msg.id && tree && !noteById.has(msg.id) && !trashNote(msg.id) ? msg.id : '';
 			if (msg.id && tree) revealNote(msg.id, false); else paintSelection();
 			// Notebook rows can carry ot-selected too and come first: target the note.
-			scrollRowIntoView(list.querySelector('.ot-note.ot-selected:not([data-recent]), .ot-result.ot-selected'));
+			scrollRowIntoView(list.querySelector('.ot-note.ot-selected:not([data-recent]):not([data-fav]), .ot-result.ot-selected'));
 		}
 	});
 

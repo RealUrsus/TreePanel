@@ -227,12 +227,12 @@ mark {
 .ot-defaulticon { color: var(--joplin-color-faded, #888); }
 .ot-defaulticon svg { width: 1.1em; height: 1.1em; }
 /* Trash node: always last, always with its icon (shown even when notebook icons are off) */
-.ot-trashicon, .ot-recenticon { color: var(--joplin-color-faded, #888); }
-.ot-trashicon svg, .ot-recenticon svg { width: 1.1em; height: 1.1em; }
+.ot-trashicon, .ot-recenticon, .ot-favicon { color: var(--joplin-color-faded, #888); }
+.ot-trashicon svg, .ot-recenticon svg, .ot-favicon svg { width: 1.1em; height: 1.1em; }
 /* Recent (first) and Trash (last) are set apart from the notebooks: a divider
    line between them, and a faded, slightly smaller label (section headers,
    not notebooks). Selected, the label takes the normal text color. */
-.ot-recentitem {
+.ot-recentitem, .ot-favitem {
 	margin-bottom: 4px;
 	padding-bottom: 4px;
 	border-bottom: 1px solid var(--joplin-divider-color, rgba(255, 255, 255, 0.1));
@@ -242,11 +242,13 @@ mark {
 	padding-top: 4px;
 	border-top: 1px solid var(--joplin-divider-color, rgba(255, 255, 255, 0.1));
 }
-.ot-recent > .ot-label, .ot-trash > .ot-label {
+.ot-recent > .ot-label, .ot-trash > .ot-label, .ot-favorites > .ot-label {
 	color: var(--joplin-color-faded, #888);
 	font-size: 0.92em;
 }
-.ot-recent.ot-selected > .ot-label, .ot-trash.ot-selected > .ot-label { color: var(--joplin-color, #fff); }
+.ot-recent.ot-selected > .ot-label, .ot-trash.ot-selected > .ot-label, .ot-favorites.ot-selected > .ot-label { color: var(--joplin-color, #fff); }
+/* Dropping between favorites: a line above the favorite the items go before */
+.ot-dropbefore { box-shadow: inset 0 2px 0 var(--joplin-color-faded, #888); }
 
 /* Right-click menu, rename box */
 .ot-ctxmenu { right: auto; left: 0; top: 0; min-width: 11em; z-index: 100; }

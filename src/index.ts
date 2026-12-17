@@ -1,6 +1,7 @@
 import joplin from 'api';
 import { SettingItemType, MenuItemLocation, ToastType } from 'api/types';
 import NoteHistory from './history';
+import { Favorite, FavoriteType, parseMapping, mappingBody, addFavorites, moveFavorites, removeFavorites, mergeFavorites, sameFavorites } from './favorites';
 
 interface Folder { id: string; title: string; parent_id: string; updated_time: number; encryption_applied: number; }
 interface Note { id: string; title: string; parent_id: string; is_todo: number; todo_completed: number; user_updated_time: number; user_created_time: number; encryption_applied: number; }
@@ -13,7 +14,7 @@ const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time', 'encryption_a
 // Extra fields needed when a single note is fetched by id. Joplin's list
 // endpoints leave out trashed and conflict notes, but GET notes/:id returns
 // them, so those must be filtered here.
-const ONE_NOTE_FIELDS = [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id'];
+const ONE_NOTE_FIELDS = [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id', 'created_time'];
 const POLL_MS = 2000;
 
 const folders = new Map<string, Folder>();
@@ -23,7 +24,7 @@ const notes = new Map<string, Note>();
 // tree, never mixed with the notebooks above.
 const trashFolders = new Map<string, Folder>();
 const trashNotes = new Map<string, Note>();
-// Synchronisation conflicts, for the conflict icon next to the sync button.
+// Synchronisation conflicts, for the conflict icon next to the synchronisation button.
 // Joplin keeps the local version of a conflicting note as a copy with
 // is_conflict = 1 (shown in its virtual "Conflicts" folder; the list endpoints
 // return them only with include_conflicts=1). Trashed copies are left out.
@@ -33,6 +34,40 @@ const conflictNotes = new Map<string, ConflictNote>();
 // notebook with this (English) title: Resource.createConflictResourceNote().
 const ATTACHMENT_CONFLICTS_FOLDER = 'Conflicts (attachments)';
 let expanded: string[] = [];
+
+// ---- service notebook and Favorites ------------------------------------------
+//
+// Favorites (a node at the top of the tree, like Recent) are stored in the
+// note `mapping.json` of the plugin's own notebook `.Tree Panel`, so they
+// synchronise like any note. That notebook is an ordinary Joplin notebook
+// (Joplin shows it), but Tree Panel hides it everywhere: it, its
+// sub-notebooks and its notes never enter `folders` / `notes` / the Trash
+// maps, so the tree, search, Recent, counts, move targets and every message
+// check (which all go through those maps) never see them.
+// Inside `.Tree Panel` the plugin may create, edit and delete its own items.
+// Outside it, Favorites write nothing: a favorite is only a record in the map.
+// When the map can't be read (encrypted, edited, newer format), Favorites are
+// not shown and the note is never written over.
+const SERVICE_FOLDER_TITLE = '.Tree Panel';
+const MAPPING_TITLE = 'mapping.json';
+const FAVORITES_ID = 'ot-favorites'; // the node's key in `expanded`; same id as in panel.js
+interface ServiceNote { id: string; title: string; parent_id: string; created_time: number; encryption_applied: number; is_conflict: number; deleted_time: number; }
+let hiddenFolders = new Set<string>(); // every `.Tree Panel` (live or trashed) and everything below it
+let serviceFolderId = ''; // the one in use: the oldest live top-level `.Tree Panel`
+// A live top-level notebook is not decrypted yet: it may be a `.Tree Panel`
+// from another device, so none is created meanwhile.
+let encryptedTopFolder = false;
+const serviceNotes = new Map<string, ServiceNote>(); // notes in hidden folders, conflict copies included
+let serviceDirty = false; // a service note changed: read the map again
+let notesNeedReload = false; // the hidden set changed: notes must be sorted again
+let mappingId = '';
+let favorites: Favorite[] | null = null; // null: no map, or it can't be read
+// Targets deleted on this device (not by synchronisation): their favorites
+// are removed. Other devices get the new map by synchronisation.
+const favoritesToRemove = new Set<string>();
+let syncedSinceStart = false;
+let lastStoreCreated = 0;
+const STORE_RETRY_MS = 15000;
 // The Recent node's id in `expanded` (open/closed). Not a Joplin id (those are
 // 32 hex characters), so it can't clash with a notebook.
 const RECENT_ID = 'ot-recent';
@@ -83,7 +118,8 @@ function scheduleRecord() {
 	recordTimer = setTimeout(async () => {
 		try {
 			const ids = await joplin.workspace.selectedNoteIds();
-			if (ids.length === 1 && history.record(ids[0])) {
+			// Notes of `.Tree Panel` are not part of Tree Panel's history.
+			if (ids.length === 1 && !serviceNotes.has(ids[0]) && history.record(ids[0])) {
 				await saveHistory();
 				await pushNav();
 			}
@@ -104,9 +140,13 @@ async function restoreLastNote() {
 			if (ids.length === 1) auto = ids[0]; else await sleep(100);
 		}
 		await sleep(SETTLE_MS + 200);
-		const ids = await joplin.workspace.selectedNoteIds();
-		const userMoved = ids.length !== 1 || ids[0] !== auto;
-		if (target && !userMoved && target !== auto && await noteExists(target)) {
+		const userMoved = async () => {
+			const ids = await joplin.workspace.selectedNoteIds();
+			return ids.length !== 1 || ids[0] !== auto;
+		};
+		// Asked again right before opening: a new note made meanwhile must
+		// keep the focus (see "navigation and new notes").
+		if (target && target !== auto && !await userMoved() && await noteExists(target) && !await userMoved()) {
 			await openNote(target);
 		}
 	} catch (e) {
@@ -134,6 +174,21 @@ async function navigate(delta: number) {
 // note). A new note created in between is deleted by that selection before
 // the user can type. So every navigation the plugin starts is tracked here,
 // and a new note waits until the last one has settled.
+//
+// The end of a note's reload can't be seen (the selection doesn't change), so
+// that wait is a guess, and Joplin's own New note button and Ctrl+N don't
+// wait at all. So the rule is: a new note keeps the focus. Nothing the plugin
+// started before it may move the focus back to the previous note.
+// - protectNewNote(): as soon as a new note is selected, the plugin opens it
+//   once more. That starts a new reload, which cancels any reload still
+//   running (Joplin's refreshNotes keeps only the latest), and the new
+//   reload ends by selecting the new note itself.
+// - openNote() does nothing for the note that is already open, so clicking
+//   it in the tree starts no reload. Joplin's note list doesn't reload there either.
+// - restoreLastNote() checks the selection again right before it opens a note,
+//   and the panel drops an arrow-key open still waiting when a new note arrives.
+// Joplin's own clean-up is untouched: a new note left empty is still deleted
+// when the user moves to another note.
 
 const NAV_POLL_MS = 30;
 const NAV_SETTLE_MS = 500; // when the end of Joplin's reload can't be seen
@@ -149,6 +204,11 @@ async function navigationSettled() {
 }
 
 async function openNote(id: string) {
+	// Already open: running openNote would only reload the note list.
+	try {
+		const ids = await joplin.workspace.selectedNoteIds();
+		if (ids.length === 1 && ids[0] === id) return;
+	} catch (_e) { /* open it */ }
 	navSeq++;
 	const done = joplin.commands.execute('openNote', id);
 	// Joplin's reload ends by selecting this same note: nothing to watch for.
@@ -173,6 +233,18 @@ async function folderSettled(id: string, prior: string[] | null, superseded: ()=
 		if (visible && JSON.stringify(await joplin.workspace.selectedNoteIds()) !== priorKey) return;
 		await sleep(NAV_POLL_MS);
 	}
+}
+
+// Keeps the focus on a note that was just created (see above). Called first
+// for each selection change, without waiting for anything: it races a reload
+// that may be about to select the previous note. A note the cache doesn't
+// know yet is new, or arrived through synchronisation moments ago; opening
+// that one again is harmless, as it is already selected.
+function protectNewNote(id: string) {
+	if (!id || notes.has(id) || trashNotes.has(id) || conflictNotes.has(id) || serviceNotes.has(id)) return;
+	// Raw command, not openNote(): it is already selected, and this is not a
+	// navigation a new note should wait for.
+	joplin.commands.execute('openNote', id).catch((e: any) => console.warn('tree-panel: could not keep the new note selected', e));
 }
 
 // Opens a notebook in Joplin. Returns once the command has run; the reload
@@ -250,23 +322,43 @@ let folderSig: string | null = null; // null until the first load
 // Reloads the folders if they changed. Returns true if they did.
 async function loadFolders(): Promise<boolean> {
 	// Trashed notebooks come too (include_deleted), so trashing and restoring change the signature.
-	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time'], { include_deleted: 1 });
+	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time', 'created_time'], { include_deleted: 1 });
 	// encryption_applied: decryption does not change updated_time.
 	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}:${f.encryption_applied ? 1 : 0}`).sort().join('|');
 	if (sig === folderSig) return false;
-	if (folderSig !== null) noteLocalChange(); // the first load is not a change
+	const firstLoad = folderSig === null;
+	if (!firstLoad) noteLocalChange(); // the first load is not a change
 	folderSig = sig;
+
+	// The service notebooks and everything below them, hidden from the tree.
+	const isService = (f: any) => !f.parent_id && f.title === SERVICE_FOLDER_TITLE && !f.encryption_applied;
+	const hidden = new Set<string>(all.filter(isService).map(f => f.id));
+	for (let grew = true; grew;) {
+		grew = false;
+		for (const f of all) if (!hidden.has(f.id) && hidden.has(f.parent_id)) { hidden.add(f.id); grew = true; }
+	}
+	const live = all.filter(f => isService(f) && !f.deleted_time)
+		.sort((a, b) => (a.created_time || 0) - (b.created_time || 0) || String(a.id).localeCompare(String(b.id)));
+	if ((live[0]?.id || '') !== serviceFolderId) serviceDirty = true;
+	serviceFolderId = live[0]?.id || '';
+	encryptedTopFolder = all.some(f => !f.deleted_time && !f.parent_id && f.encryption_applied);
+	if (hidden.size !== hiddenFolders.size || Array.from(hidden).some(id => !hiddenFolders.has(id))) notesNeedReload = !firstLoad;
+	hiddenFolders = hidden;
+
 	const strip = (f: any): Folder => ({ id: f.id, title: f.title, parent_id: f.parent_id, updated_time: f.updated_time, encryption_applied: f.encryption_applied ? 1 : 0 });
-	const rows: Folder[] = all.filter(f => !f.deleted_time).map(strip);
+	const rows: Folder[] = all.filter(f => !f.deleted_time && !hidden.has(f.id)).map(strip);
+	const before = Array.from(folders.keys());
 	folders.clear();
 	for (const f of rows) folders.set(f.id, f);
 	trashFolders.clear();
-	for (const f of all) if (f.deleted_time) trashFolders.set(f.id, strip(f));
+	for (const f of all) if (f.deleted_time && !hidden.has(f.id)) trashFolders.set(f.id, strip(f));
+	// A notebook trashed or deleted on this device loses its favorite.
+	if (!firstLoad && !syncAbsorbing()) for (const id of before) if (!folders.has(id)) favoritesToRemove.add(id);
 	for (const id of Array.from(icons.keys())) if (!folders.has(id)) icons.delete(id);
 
 	const stale = rows.filter(f => { const c = icons.get(f.id); return !c || c.version !== iconVersion(f); });
 	if (stale.length > 20) {
-		// Many (first load, or after a sync): one paged request is cheaper.
+		// Many (first load, or after a synchronisation): one paged request is cheaper.
 		for (const f of await fetchAll(['folders'], ['id', 'icon'])) {
 			const folder = folders.get(f.id);
 			if (folder) setIcon(f.id, iconVersion(folder), f.icon);
@@ -313,7 +405,7 @@ async function loadAll() {
 	for (let attempt = 0; attempt < 3; attempt++) {
 		let before: string | undefined;
 		try { before = (await joplin.data.get(['events'], {})).cursor; } catch (_e) { /* no check */ }
-		rows = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id'], { include_deleted: 1, include_conflicts: 1 });
+		rows = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id', 'created_time'], { include_deleted: 1, include_conflicts: 1 });
 		// A row removed while the pages were read shifts the ones after it, and
 		// one of them is skipped: read again. (Added and changed notes are safe:
 		// the poll fetches each of them from its event.)
@@ -324,13 +416,26 @@ async function loadAll() {
 	notes.clear();
 	trashNotes.clear();
 	conflictNotes.clear();
+	serviceNotes.clear();
+	notesNeedReload = false;
+	serviceDirty = true;
 	for (const n of rows) {
-		if (n.is_conflict) {
+		if (hiddenFolders.has(n.parent_id)) {
+			serviceNotes.set(n.id, pickService(n));
+		} else if (n.is_conflict) {
 			if (!n.deleted_time) conflictNotes.set(n.id, pickConflict(n));
 		} else {
 			(n.deleted_time ? trashNotes : notes).set(n.id, pickNote(n));
 		}
 	}
+	await refreshFavorites();
+}
+
+function pickService(n: any): ServiceNote {
+	return {
+		id: n.id, title: n.title || '', parent_id: n.parent_id || '', created_time: n.created_time || 0,
+		encryption_applied: n.encryption_applied ? 1 : 0, is_conflict: n.is_conflict ? 1 : 0, deleted_time: n.deleted_time || 0,
+	};
 }
 
 function pickConflict(n: any): ConflictNote {
@@ -360,8 +465,17 @@ async function fetchNoteState(id: string): Promise<{ note: Note; trashed: boolea
 	} catch (e) {
 		if (!isNotFound(e)) throw e;
 		conflictNotes.delete(id);
+		if (serviceNotes.delete(id)) serviceDirty = true;
 		return null;
 	}
+	// A note of the service notebook: kept apart, never in the tree.
+	if (n && hiddenFolders.has(n.parent_id)) {
+		serviceNotes.set(id, pickService(n));
+		conflictNotes.delete(id);
+		serviceDirty = true;
+		return null;
+	}
+	if (serviceNotes.delete(id)) serviceDirty = true; // moved out of it
 	// Conflict copies are tracked apart (conflict icon), never in the tree.
 	if (n && n.is_conflict && !n.deleted_time) conflictNotes.set(id, pickConflict(n)); else conflictNotes.delete(id);
 	if (!n || n.is_conflict) return null;
@@ -375,27 +489,147 @@ async function fetchNote(id: string): Promise<Note | null> {
 	return r && !r.trashed ? r.note : null;
 }
 
-// ---- sync button -------------------------------------------------------------
+// ---- Favorites store -------------------------------------------------------------
 //
-// Joplin does not tell plugins whether everything is synced, so the plugin works
-// it out itself: a change made outside a sync means "not synced" until the next
-// sync succeeds. Covered: notes (events API) and notebooks (folder polling).
-// Tags and attachments are not seen. A running sync also shows as "not synced".
+// Everything here runs inside exclusive() (the cache queue), so reads and
+// writes of the map never interleave. Each change reads the map again right
+// before writing it: a version that arrived by synchronisation meanwhile is
+// changed, not replaced, and one that can't be read is left alone.
 
-// ItemChange.source in Joplin: 2 means sync, and decryption uses the same id.
+const byAge = (a: ServiceNote, b: ServiceNote) => a.created_time - b.created_time || a.id.localeCompare(b.id);
+
+// The map in use: the oldest live `mapping.json` of the service notebook in use.
+function findMapping(): string {
+	const found = Array.from(serviceNotes.values())
+		.filter(n => n.parent_id === serviceFolderId && !n.deleted_time && !n.is_conflict && n.title === MAPPING_TITLE)
+		.sort(byAge);
+	return found.length ? found[0].id : '';
+}
+
+// The favorites in a map note, or null when the note can't be read as one.
+async function readFavorites(id: string, conflictCopy = false): Promise<Favorite[] | null> {
+	let n: any;
+	try {
+		n = await joplin.data.get(['notes', id], { fields: ['id', 'body', 'encryption_applied', 'deleted_time', 'is_conflict'] });
+	} catch (e) {
+		if (isNotFound(e)) return null;
+		throw e;
+	}
+	if (!n || n.encryption_applied || n.deleted_time || !!n.is_conflict !== conflictCopy) return null;
+	return parseMapping(n.body);
+}
+
+// Changes the map: `change` gets the list as it is stored now. Returns false
+// when there is no readable map (nothing is written then).
+async function writeFavorites(change: (list: Favorite[])=> Favorite[]): Promise<boolean> {
+	if (!mappingId) return false;
+	const current = await readFavorites(mappingId);
+	if (!current) { favorites = null; return false; }
+	const next = change(current);
+	favorites = current;
+	if (sameFavorites(next, current)) return true;
+	await joplin.data.put(['notes', mappingId], null, { body: mappingBody(next) });
+	favorites = next;
+	return true;
+}
+
+// Reads the map again after a change to the service notebook, and folds in
+// conflict copies of it (the same map changed on two devices before they
+// synchronised): their favorites are added, then the copy is deleted.
+// Returns true if the favorites changed.
+async function refreshFavorites(): Promise<boolean> {
+	if (!serviceDirty) return false;
+	serviceDirty = false;
+	const before = favorites;
+	mappingId = findMapping();
+	try {
+		favorites = mappingId ? await readFavorites(mappingId) : null;
+		if (favorites) {
+			const copies = Array.from(serviceNotes.values()).filter(n => n.is_conflict && !n.deleted_time && n.title === MAPPING_TITLE).sort(byAge);
+			for (const copy of copies) {
+				const theirs = await readFavorites(copy.id, true);
+				if (!theirs) continue; // can't be read: left as it is
+				if (!await writeFavorites(list => mergeFavorites(list, theirs))) break;
+				await joplin.data.delete(['notes', copy.id], { permanent: 1 });
+				serviceNotes.delete(copy.id);
+			}
+		}
+	} catch (e) {
+		serviceDirty = true; // try again on the next poll
+		console.warn('tree-panel: could not read the Favorites', e);
+	}
+	return !sameFavorites(before, favorites);
+}
+
+// Removes the favorites of targets deleted on this device (see
+// favoritesToRemove). A target that is live again (restored meanwhile) keeps it.
+async function removeDeletedFavorites(): Promise<boolean> {
+	if (!favoritesToRemove.size) return false;
+	const ids = Array.from(favoritesToRemove).filter(id => !notes.has(id) && !folders.has(id));
+	favoritesToRemove.clear();
+	if (!favorites || !ids.some(id => favorites.some(f => f.id === id))) return false;
+	const before = favorites;
+	try {
+		await writeFavorites(list => removeFavorites(list, ids));
+	} catch (e) {
+		console.warn('tree-panel: could not remove deleted favorites', e);
+	}
+	return !sameFavorites(before, favorites);
+}
+
+// Creates `.Tree Panel` and its map when Favorites are on and there is none.
+// With synchronisation set up, only after a synchronisation has succeeded
+// since Joplin started: the notebook may exist on another device and not be
+// here yet, and a second one would be made. Returns true if it created one.
+async function ensureFavoritesStore(): Promise<boolean> {
+	if (mappingId || !await joplin.settings.value('showFavorites')) return false;
+	if (folderSig === null || Date.now() - lastStoreCreated < STORE_RETRY_MS) return false;
+	if (Number(await joplin.settings.globalValue('sync.target')) > 0 && !syncedSinceStart) return false;
+	// Something not decrypted yet may be the notebook or the map: wait.
+	if (!serviceFolderId && encryptedTopFolder) return false;
+	if (serviceFolderId && Array.from(serviceNotes.values()).some(n => n.parent_id === serviceFolderId && !n.deleted_time && n.encryption_applied)) return false;
+	lastStoreCreated = Date.now();
+	try {
+		let folderId = serviceFolderId;
+		if (!folderId) {
+			const folder = await joplin.data.post(['folders'], null, { title: SERVICE_FOLDER_TITLE, parent_id: '' });
+			folderId = folder.id;
+			await loadFolders();
+			notesNeedReload = false; // a new, empty notebook: no note to sort again
+			if (serviceFolderId !== folderId) return false; // an older one exists after all: the next poll uses it
+		}
+		const note = await joplin.data.post(['notes'], null, { title: MAPPING_TITLE, parent_id: folderId, body: mappingBody([]) });
+		serviceNotes.set(note.id, pickService({ ...note, created_time: note.created_time || Date.now() }));
+		serviceDirty = true;
+		await refreshFavorites();
+		return true;
+	} catch (e) {
+		console.warn('tree-panel: could not create the Favorites notebook', e);
+		return false;
+	}
+}
+
+// ---- synchronisation button -------------------------------------------------------------
+//
+// Joplin does not tell plugins whether everything is synchronised, so the plugin works
+// it out itself: a change made outside a synchronisation means "not synchronised" until the next
+// synchronisation succeeds. Covered: notes (events API) and notebooks (folder polling).
+// Tags and attachments are not seen. A running synchronisation also shows as "not synchronised".
+
+// ItemChange.source in Joplin: 2 means synchronisation, and decryption uses the same id.
 const ITEM_CHANGE_SOURCE_SYNC = 2;
 // GET events leaves `source` out unless asked for.
 const EVENT_FIELDS = ['id', 'item_type', 'item_id', 'type', 'created_time', 'source'];
-// Changes read this long after a sync ends are taken as pulled by it.
+// Changes read this long after a synchronisation ends are taken as pulled by it.
 const SYNC_SETTLE_MS = 2 * POLL_MS + 1000;
 
 const sync = {
 	syncing: false,
-	startedAt: 0, // start of the running or latest sync
+	startedAt: 0, // start of the running or latest synchronisation
 	settleUntil: 0,
-	last: 0, // end of the last successful sync (saved)
-	error: false, // the latest sync failed (saved)
-	pending: false, // local changes since the last successful sync (saved)
+	last: 0, // end of the last successful synchronisation (saved)
+	error: false, // the latest synchronisation failed (saved)
+	pending: false, // local changes since the last successful synchronisation (saved)
 };
 let syncSent = ''; // what the panel was last told
 
@@ -410,8 +644,8 @@ async function syncView() {
 		joplin.settings.value('showSyncButton'),
 		joplin.settings.globalValue('sync.target'),
 	]);
-	// A running sync shows as "not synced"; a plugin that never saw a
-	// successful sync does not know, so it says "not synced" too.
+	// A running synchronisation shows as "not synchronised"; a plugin that never saw a
+	// successful synchronisation does not know, so it says "not synchronised" too.
 	let status = 'synced';
 	if (sync.syncing) status = 'pending';
 	else if (sync.error) status = 'error';
@@ -460,7 +694,7 @@ function markPending() {
 	saveSyncState().catch(() => {});
 }
 
-// A notebook change was found. Outside a sync, the user made it.
+// A notebook change was found. Outside a synchronisation, the user made it.
 function noteLocalChange() {
 	if (!syncAbsorbing()) markPending();
 }
@@ -469,7 +703,7 @@ function noteLocalChange() {
 function isLocalEvent(e: any): boolean {
 	if (typeof e.source === 'number') {
 		if (e.source === ITEM_CHANGE_SOURCE_SYNC) return false;
-		// Made before the latest sync started: that sync sent it.
+		// Made before the latest synchronisation started: that synchronisation sent it.
 		return !(typeof e.created_time === 'number' && e.created_time < sync.startedAt);
 	}
 	return !syncAbsorbing();
@@ -610,7 +844,7 @@ function takeUnsentIcons(): Record<string, string> {
 }
 
 async function snapshot() {
-	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState, showTrash, recent, showCompleted, todosOnTop] = await Promise.all([
+	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState, showTrash, recent, showCompleted, todosOnTop, showFavorites] = await Promise.all([
 		resolveSort(),
 		getFontSize(),
 		getFontFamily(),
@@ -623,6 +857,7 @@ async function snapshot() {
 		getRecentCount(),
 		joplin.settings.value('showCompletedTodos'),
 		joplin.settings.value('uncompletedTodosOnTop'),
+		joplin.settings.value('showFavorites'),
 	]);
 	return {
 		sort,
@@ -637,6 +872,8 @@ async function snapshot() {
 		icons: takeUnsentIcons(),
 		notes: Array.from(notes.values()),
 		recent,
+		// null: no Favorites node (turned off, or the map can't be read).
+		favorites: showFavorites && favorites ? favorites : null,
 		trash: showTrash ? { folders: Array.from(trashFolders.values()), notes: Array.from(trashNotes.values()) } : null,
 		expanded,
 		selected,
@@ -693,12 +930,15 @@ function folderAndDescendants(id: string): string[] {
 async function renameItem(kind: string, id: unknown, title: unknown): Promise<boolean> {
 	const name = String(title || '').trim().slice(0, 250);
 	if (!isKind(kind) || typeof id !== 'string' || !name) return false;
-	const item = kind === 'folder' ? folders.get(id) : notes.get(id);
-	if (!item || item.encryption_applied) return false; // not decrypted yet: nothing to rename
 	try {
-		await joplin.data.put([kind === 'folder' ? 'folders' : 'notes', id], null, { title: name });
-		item.title = name;
-		return true;
+		// Through the cache queue, like every change to the cache (see exclusive()).
+		return await exclusive(async () => {
+			const item = kind === 'folder' ? folders.get(id) : notes.get(id);
+			if (!item || item.encryption_applied) return false; // not decrypted yet: nothing to rename
+			await joplin.data.put([kind === 'folder' ? 'folders' : 'notes', id], null, { title: name });
+			item.title = name;
+			return true;
+		});
 	} catch (e) {
 		console.warn('tree-panel: rename failed', e);
 		return false;
@@ -734,30 +974,39 @@ function isInsideAny(folderId: string, set: Set<string>): boolean {
 // Returns how many items moved; the tree is pushed once at the end.
 async function moveItems(rawItems: unknown, targetId: unknown): Promise<number> {
 	if (typeof targetId !== 'string') return 0;
-	if (targetId && !folders.has(targetId)) return 0;
 	const items = toItems(rawItems);
+	let moved = 0;
+	try {
+		// Checks and changes run in the cache queue, so they see the cache as it
+		// is now and no reload replaces it half way.
+		moved = await exclusive(() => moveInCache(items, targetId));
+	} finally {
+		await pushTree();
+	}
+	return moved;
+}
+
+// Call through exclusive().
+async function moveInCache(items: ItemRef[], targetId: string): Promise<number> {
+	if (targetId && !folders.has(targetId)) return 0;
 	const movingFolders = new Set(items.filter(i => i.kind === 'folder').map(i => i.id));
 	const insideMoved = (folderId: string) => isInsideAny(folderId, movingFolders);
 	let moved = 0;
-	try {
-		for (const { kind, id } of items) {
-			const isFolder = kind === 'folder';
-			const item = isFolder ? folders.get(id) : notes.get(id);
-			if (!item || item.encryption_applied) continue; // not decrypted yet
-			const parent = item.parent_id || '';
-			if (parent === targetId || insideMoved(parent)) continue;
-			if (!isFolder && !targetId) continue; // a note always lives in a notebook
-			if (isFolder && targetId && folderAndDescendants(id).includes(targetId)) continue;
-			try {
-				await joplin.data.put([isFolder ? 'folders' : 'notes', id], null, { parent_id: targetId });
-				item.parent_id = targetId;
-				moved++;
-			} catch (e) {
-				console.warn('tree-panel: move failed', e);
-			}
+	for (const { kind, id } of items) {
+		const isFolder = kind === 'folder';
+		const item = isFolder ? folders.get(id) : notes.get(id);
+		if (!item || item.encryption_applied) continue; // not decrypted yet
+		const parent = item.parent_id || '';
+		if (parent === targetId || insideMoved(parent)) continue;
+		if (!isFolder && !targetId) continue; // a note always lives in a notebook
+		if (isFolder && targetId && folderAndDescendants(id).includes(targetId)) continue;
+		try {
+			await joplin.data.put([isFolder ? 'folders' : 'notes', id], null, { parent_id: targetId });
+			item.parent_id = targetId;
+			moved++;
+		} catch (e) {
+			console.warn('tree-panel: move failed', e);
 		}
-	} finally {
-		await pushTree();
 	}
 	return moved;
 }
@@ -808,29 +1057,74 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 
 	let deleted = 0;
 	try {
-		for (const { kind, id } of items) {
-			try {
-				await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id]);
-			} catch (e) {
-				console.warn('tree-panel: delete failed', e);
-				continue;
-			}
-			deleted++;
-			// Shown in the Trash at once; the next poll confirms it.
-			if (kind === 'folder') {
-				const ids = new Set(folderAndDescendants(id));
-				for (const n of Array.from(notes.values())) if (ids.has(n.parent_id)) { notes.delete(n.id); trashNotes.set(n.id, n); }
-				ids.forEach(f => { const folder = folders.get(f); if (folder) trashFolders.set(f, folder); folders.delete(f); });
-			} else {
-				const note = notes.get(id);
-				if (note) trashNotes.set(id, note);
-				notes.delete(id);
-			}
-		}
+		// The question above was asked outside the cache queue (a dialog must not
+		// block it); the deletion and the cache change run inside it.
+		deleted = await exclusive(() => deleteInCache(items));
 	} finally {
 		await pushTree();
 	}
 	return deleted;
+}
+
+// Call through exclusive().
+async function deleteInCache(items: ItemRef[]): Promise<number> {
+	let deleted = 0;
+	for (const { kind, id } of items) {
+		try {
+			await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id]);
+		} catch (e) {
+			console.warn('tree-panel: delete failed', e);
+			continue;
+		}
+		deleted++;
+		favoritesToRemove.add(id); // deleted here: its favorite goes too (next poll)
+		// Shown in the Trash at once; the next poll confirms it.
+		if (kind === 'folder') {
+			const ids = new Set(folderAndDescendants(id));
+			ids.forEach(f => favoritesToRemove.add(f));
+			for (const n of Array.from(notes.values())) {
+				if (!ids.has(n.parent_id)) continue;
+				favoritesToRemove.add(n.id);
+				notes.delete(n.id);
+				trashNotes.set(n.id, n);
+			}
+			ids.forEach(f => { const folder = folders.get(f); if (folder) trashFolders.set(f, folder); folders.delete(f); });
+		} else {
+			const note = notes.get(id);
+			if (note) trashNotes.set(id, note);
+			notes.delete(id);
+		}
+	}
+	return deleted;
+}
+
+// ---- Favorites actions ------------------------------------------------------------
+//
+// Adding, removing and reordering only change the map: a favorite's target is
+// never touched. Only live notes and notebooks the tree knows can be added
+// (never anything in `.Tree Panel`, the Trash or a conflict copy).
+
+function toFavorites(raw: unknown): Favorite[] {
+	return toItems(raw)
+		.filter(i => (i.kind === 'folder' ? folders : notes).has(i.id))
+		.map(i => ({ id: i.id, type: i.kind as FavoriteType }));
+}
+
+const favoriteIds = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((id: unknown) => typeof id === 'string') : []);
+const beforeIdOf = (raw: unknown): string | null => (typeof raw === 'string' && raw ? raw : null);
+
+async function changeFavorites(change: (list: Favorite[])=> Favorite[]): Promise<boolean> {
+	let ok = false;
+	try {
+		ok = await exclusive(() => writeFavorites(change));
+		if (!ok) await toast('Favorites can\'t be changed right now: their list in the ".Tree Panel" notebook can\'t be read.', ToastType.Error);
+	} catch (e) {
+		console.warn('tree-panel: could not change the Favorites', e);
+		await toast(`Favorites: ${e && (e as any).message ? (e as any).message : e}`, ToastType.Error);
+	} finally {
+		await pushTree();
+	}
+	return ok;
 }
 
 // ---- note and notebook commands -------------------------------------------------
@@ -1018,6 +1312,8 @@ async function emptyTrash() {
 // attempts to fetch each. The events cursor only moves forward, so without
 // this a poll that fails halfway would lose the changes it had already read.
 const pendingNotes = new Map<string, number>();
+// Pending notes with a change made on this device (not by synchronisation).
+const localNotes = new Set<string>();
 const FETCH_ATTEMPTS = 3;
 
 // Applies changes reported by the events API. Returns true if the tree changed.
@@ -1026,15 +1322,17 @@ async function applyEvents(): Promise<boolean> {
 	let changed = false;
 
 	// Folders: not covered by the events API, see loadFolders().
-	if (await loadFolders()) {
-		changed = true;
-		// A notebook trashed or removed elsewhere (or by sync) can leave cached
-		// notes whose parent is gone; the tree would show them at the top level.
-		// Reload the notes rather than rely on note events for that.
-		if (Array.from(notes.values()).some(n => !folders.has(n.parent_id))) {
-			await loadAll();
-			return true;
-		}
+	const foldersChanged = await loadFolders();
+	if (foldersChanged) changed = true;
+	// A notebook trashed or removed elsewhere (or by synchronisation) can leave cached
+	// notes whose parent is gone; the tree would show them at the top level.
+	// Reload the notes rather than rely on note events for that. The same
+	// when a notebook became or stopped being part of `.Tree Panel` (seen
+	// here or by an earlier loadFolders()).
+	if (notesNeedReload || (foldersChanged && Array.from(notes.values()).some(n => !folders.has(n.parent_id)))) {
+		await loadAll(); // reads the Favorites too
+		await removeDeletedFavorites();
+		return true;
 	}
 
 	if (eventCursor === undefined) {
@@ -1049,20 +1347,29 @@ async function applyEvents(): Promise<boolean> {
 		for (const e of r.items) {
 			if (e.item_type !== 1) continue;
 			if (!pendingNotes.has(e.item_id)) pendingNotes.set(e.item_id, 0);
-			if (!local && isLocalEvent(e)) local = true;
+			if (isLocalEvent(e)) { local = true; localNotes.add(e.item_id); }
 		}
 		eventCursor = r.cursor;
 		if (!r.has_more) break;
 	}
 	if (local) markPending();
-	if (!pendingNotes.size) return changed;
+	if (!pendingNotes.size) {
+		if (await refreshFavorites()) changed = true;
+		if (await removeDeletedFavorites()) changed = true;
+		return changed;
+	}
 
 	const sortField = (await resolveSort()).field;
 	const watchUpdated = (await getRecentCount()) !== 0;
 
 	if (pendingNotes.size > 50) {
+		const before = new Set(notes.keys());
 		await loadAll();
+		// Notes deleted on this device lose their favorites.
+		for (const id of Array.from(localNotes)) if (before.has(id) && !notes.has(id)) favoritesToRemove.add(id);
+		localNotes.clear();
 		pendingNotes.clear();
+		await removeDeletedFavorites();
 		return true;
 	}
 
@@ -1081,9 +1388,20 @@ async function applyEvents(): Promise<boolean> {
 			}
 			got = null;
 		}
+		// A note in a notebook not loaded yet (new, or just synchronised) may
+		// belong to `.Tree Panel`: load the notebooks, then look again.
+		if (got && !got.trashed && !folders.has(got.note.parent_id) && !hiddenFolders.has(got.note.parent_id)) {
+			try {
+				await loadFolders();
+				if (hiddenFolders.has(got.note.parent_id)) got = await fetchNoteState(id);
+			} catch (_e) { /* shown where it is; the next poll fixes it */ }
+		}
 		pendingNotes.delete(id);
+		const wasLocal = localNotes.delete(id);
 		const fresh = got && !got.trashed ? got.note : null;
 		const old = notes.get(id);
+		// Trashed or deleted on this device: its favorite goes too.
+		if (!fresh && old && wasLocal) favoritesToRemove.add(id);
 		if (got && got.trashed) {
 			const t = trashNotes.get(id);
 			if (!t || !sameNote(t, got.note, sortField)) changed = true;
@@ -1100,6 +1418,8 @@ async function applyEvents(): Promise<boolean> {
 			notes.set(id, fresh);
 		}
 	}
+	if (await refreshFavorites()) changed = true;
+	if (await removeDeletedFavorites()) changed = true;
 	return changed;
 }
 
@@ -1214,6 +1534,14 @@ joplin.plugins.register({
 				label: 'Uncompleted to-dos on top',
 				description: 'Lists to-dos that are not done before the other notes of each notebook. Also in the sort menu on the toolbar.',
 			},
+			showFavorites: {
+				section: 'treePanel',
+				value: false,
+				type: SettingItemType.Bool,
+				public: true,
+				label: 'Show Favorites',
+				description: 'Shows your favorite notes and notebooks at the top of the tree (right-click > Add to Favorites). They are kept in a notebook named ".Tree Panel", which Tree Panel hides, so they synchronise to your other devices. With synchronisation set up, that notebook is created after the next synchronisation.',
+			},
 			showTrash: {
 				section: 'treePanel',
 				value: true,
@@ -1276,14 +1604,14 @@ joplin.plugins.register({
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show sync button',
+				label: 'Show synchronisation button',
 				description: 'Shows a Synchronise button at the right end of the toolbar. Its icon shows whether everything is synchronised. It is hidden when synchronisation is not set up in Joplin.',
 			},
 			syncState: {
 				value: '{}',
 				type: SettingItemType.String,
 				public: false,
-				label: 'Sync button state',
+				label: 'Synchronisation button state',
 			},
 			setupDone: {
 				value: false,
@@ -1315,6 +1643,12 @@ joplin.plugins.register({
 				public: false,
 				label: 'Recent node opened once',
 			},
+			favoritesOpened: {
+				value: false,
+				type: SettingItemType.Bool,
+				public: false,
+				label: 'Favorites node opened once',
+			},
 		});
 		try {
 			const saved = JSON.parse(await joplin.settings.value('expandedFolders'));
@@ -1326,6 +1660,12 @@ joplin.plugins.register({
 			await joplin.settings.setValue('expandedFolders', JSON.stringify(expanded));
 			await joplin.settings.setValue('recentOpened', true);
 		}
+		// The same for Favorites.
+		if (!await joplin.settings.value('favoritesOpened')) {
+			if (!expanded.includes(FAVORITES_ID)) expanded.push(FAVORITES_ID);
+			await joplin.settings.setValue('expandedFolders', JSON.stringify(expanded));
+			await joplin.settings.setValue('favoritesOpened', true);
+		}
 
 		if (['joplin', 'sidebar'].includes(await joplin.settings.value('theme'))) await joplin.settings.setValue('theme', 'treePanel');
 		if (await joplin.settings.value('sortMode') === 'joplin') await joplin.settings.setValue('sortMode', 'name-asc');
@@ -1335,7 +1675,7 @@ joplin.plugins.register({
 			sync.last = Number(st.last) || 0;
 			sync.error = !!st.error;
 			sync.pending = !!st.pending;
-		} catch (_e) { /* unknown until the next sync */ }
+		} catch (_e) { /* unknown until the next synchronisation */ }
 
 		try {
 			const h = JSON.parse(await joplin.settings.value('history'));
@@ -1363,8 +1703,8 @@ joplin.plugins.register({
 				return data;
 			}
 			case 'synchronize':
-				// Joplin's own command, as its sidebar button. Ignored while a sync runs.
-				if (!sync.syncing) await joplin.commands.execute('synchronize');
+				// Joplin's own command, as its sidebar button. Ignored while a synchronisation runs.
+				if (!sync.syncing) await runCommand('synchronize');
 				return;
 			case 'openNote':
 				if (typeof msg.id !== 'string' || !msg.id) return;
@@ -1379,7 +1719,7 @@ joplin.plugins.register({
 				return;
 			case 'newSubFolder':
 				// Joplin's own "New notebook" dialog, with the parent preset.
-				if (typeof msg.id === 'string' && folders.has(msg.id)) await joplin.commands.execute('newFolder', msg.id);
+				if (typeof msg.id === 'string' && folders.has(msg.id)) await runCommand('newFolder', msg.id);
 				return;
 			case 'newNoteIn':
 				if (typeof msg.id !== 'string' || !folders.has(msg.id)) return;
@@ -1389,7 +1729,7 @@ joplin.plugins.register({
 				await newNote('', !!msg.todo);
 				return;
 			case 'newFolder':
-				await joplin.commands.execute('newFolder');
+				await runCommand('newFolder');
 				return;
 			case 'navBack':
 				await navigate(-1);
@@ -1411,8 +1751,8 @@ joplin.plugins.register({
 				return await emptyTrash();
 			case 'setTags': {
 				// Joplin's own "Add or remove tags" dialog. Takes a list, ready for multiselect.
-				const ids = Array.isArray(msg.ids) ? msg.ids.filter((id: unknown) => typeof id === 'string' && notes.has(id)) : [];
-				if (ids.length) await joplin.commands.execute('setTags', ids);
+				const ids = liveNoteIds(msg.ids);
+				if (ids.length) await runCommand('setTags', ids);
 				return;
 			}
 			case 'duplicateNotes': {
@@ -1426,7 +1766,7 @@ joplin.plugins.register({
 				return;
 			}
 			case 'openInNewWindow':
-				if (typeof msg.id === 'string' && notes.has(msg.id)) await runCommand('openNoteInNewWindow', msg.id);
+				if (liveNoteIds([msg.id]).length) await runCommand('openNoteInNewWindow', msg.id);
 				return;
 			case 'externalEdit': {
 				// Starts external editing, or stops it if the note is already open there.
@@ -1451,7 +1791,7 @@ joplin.plugins.register({
 			}
 			case 'noteProperties':
 				// Joplin's own Note properties dialog (dates, location, author, source URL...).
-				if (typeof msg.id === 'string' && notes.has(msg.id)) await joplin.commands.execute('showNoteProperties', msg.id);
+				if (liveNoteIds([msg.id]).length) await runCommand('showNoteProperties', msg.id);
 				return;
 			case 'copyText':
 				if (typeof msg.text === 'string' && msg.text) await joplin.clipboard.writeText(msg.text);
@@ -1469,7 +1809,7 @@ joplin.plugins.register({
 				} catch (e) {
 					console.warn('tree-panel: search failed', e);
 				}
-				return ids;
+				return ids.filter(id => !serviceNotes.has(id));
 			}
 			case 'setFontSize':
 				await joplin.settings.setValue('fontSize', Math.min(28, Math.max(9, Math.round(Number(msg.value) || 13))));
@@ -1479,6 +1819,14 @@ joplin.plugins.register({
 				await joplin.settings.setValue('sortMode', msg.mode);
 				await pushTree();
 				return;
+			case 'favAdd': {
+				const items = toFavorites(msg.items);
+				return items.length ? await changeFavorites(list => addFavorites(list, items, beforeIdOf(msg.beforeId))) : false;
+			}
+			case 'favMove':
+				return await changeFavorites(list => moveFavorites(list, favoriteIds(msg.ids), beforeIdOf(msg.beforeId)));
+			case 'favRemove':
+				return await changeFavorites(list => removeFavorites(list, favoriteIds(msg.ids)));
 			case 'setExpanded':
 				expanded = Array.isArray(msg.expanded) ? msg.expanded.filter((id: unknown) => typeof id === 'string') : [];
 				await joplin.settings.setValue('expandedFolders', JSON.stringify(expanded));
@@ -1551,6 +1899,10 @@ joplin.plugins.register({
 				await joplin.views.panels.postMessage(panel, { name: 'theme', vars: await getThemeVars() });
 			}
 			if (event.keys.includes('showSyncButton')) await pushSync();
+			if (event.keys.includes('showFavorites')) {
+				await exclusive(ensureFavoritesStore);
+				await pushTree();
+			}
 			if (['showTrash', 'showRecent', 'recentCount', 'showCompletedTodos', 'uncompletedTodosOnTop'].some(k => event.keys.includes(k))) await pushTree();
 			if (event.keys.includes('fontFamily') || event.keys.includes('customFontFamily')) {
 				await joplin.views.panels.postMessage(panel, { name: 'fontFamily', value: await getFontFamily() });
@@ -1565,6 +1917,7 @@ joplin.plugins.register({
 			try {
 				scheduleRecord();
 				const id = event && Array.isArray(event.value) ? event.value[0] || '' : await selectedNoteId();
+				protectNewNote(id);
 				await ensureSelectedNoteKnown(id);
 				if (seq === selectionSeq) await pushSelected(id);
 			} catch (e) {
@@ -1584,6 +1937,7 @@ joplin.plugins.register({
 			if (!sync.error) {
 				sync.pending = false;
 				sync.last = Date.now();
+				syncedSinceStart = true; // `.Tree Panel` may be created now (ensureFavoritesStore)
 			}
 			await saveSyncState();
 			await pushSync();
@@ -1597,7 +1951,8 @@ joplin.plugins.register({
 			busy = true;
 			try {
 				if (await exclusive(applyEvents)) await pushTree();
-				await pushSync(); // also catches sync being set up or turned off in Joplin
+				if (await exclusive(ensureFavoritesStore)) await pushTree();
+				await pushSync(); // also catches synchronisation being set up or turned off in Joplin
 			} catch (e) {
 				console.warn('tree-panel: poll failed', e);
 			} finally {

@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { visibleNotes, buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes } = require('../src/panel/tree.js');
+const { visibleNotes, buildTree, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes } = require('../src/panel/tree.js');
 
 const folders = [
 	{ id: 'b', title: 'Work', parent_id: '' },
@@ -33,14 +33,6 @@ assert.strictEqual(filterTree(t, 'zzz').roots.length, 0);
 
 assert.deepStrictEqual(ancestorIds(t, 'n3', notes), ['d', 'c', 'b'], 'ancestors nearest first');
 assert.deepStrictEqual(ancestorIds(t, 'n5', notes), []);
-
-// filter by ids (full-text results)
-const fi = filterByIds(t, new Set(['n3', 'n5']));
-assert.deepStrictEqual(fi.roots.map(r => r.folder.title), ['Work'], 'only folders with hits');
-assert.strictEqual(fi.roots[0].notes.length, 0);
-assert.strictEqual(fi.roots[0].folders[0].folders[0].notes[0].id, 'n3');
-assert.deepStrictEqual(fi.rootNotes.map(n => n.id), ['n5']);
-assert.strictEqual(filterByIds(t, new Set()).roots.length, 0);
 
 // sort modes
 const dated = [

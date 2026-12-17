@@ -79,21 +79,6 @@
 		};
 	}
 
-	// Keeps only the notes whose id is in `ids` (a Set), plus the folders above them.
-	function filterByIds(tree, ids) {
-		const filterNode = node => {
-			const folders = node.folders.map(filterNode).filter(Boolean);
-			const notes = node.notes.filter(n => ids.has(n.id));
-			if (!folders.length && !notes.length) return null;
-			return { folder: node.folder, folders, notes };
-		};
-		return {
-			roots: tree.roots.map(filterNode).filter(Boolean),
-			rootNotes: tree.rootNotes.filter(n => ids.has(n.id)),
-			nodes: tree.nodes,
-		};
-	}
-
 	// Ids of the folders that contain the given note, nearest first.
 	function ancestorIds(tree, noteId, notes) {
 		const note = notes.find(n => n.id === noteId);
@@ -187,7 +172,7 @@
 		return showCompleted ? notes : notes.filter(n => !(n.is_todo && n.todo_completed));
 	}
 
-	const api = { visibleNotes, buildTree, filterTree, filterByIds, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes };
+	const api = { visibleNotes, buildTree, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.TreePanelLogic = api;
 })(typeof self !== 'undefined' ? self : this);
