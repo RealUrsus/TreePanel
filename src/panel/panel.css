@@ -187,6 +187,8 @@ mark {
 
 /* Keep each row's expand arrow visible when the tree is scrolled sideways */
 .ot-chevron { position: sticky; left: 2px; z-index: 1; }
+/* Empty spacers (every note row has one) needn't stick: thousands of sticky boxes slow scrolling */
+.ot-chevron.ot-spacer { position: static; }
 .ot-hscrolled .ot-chevron { background: var(--joplin-background-color, #1e1e1e); }
 
 /* Scrollbars follow the theme (the default one is light grey) */

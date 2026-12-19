@@ -24,6 +24,8 @@
 	// (search results, links, drag rules) uses state.notes.
 	let shownNotes = [];
 	let noteById = new Map(); // state.notes by id, rebuilt with the tree
+	let trashNoteById = new Map(); // state.trash.notes by id, rebuilt with the tree
+	let trashFolderById = new Map();
 	let counts = null; // note counts per notebook, rebuilt whenever the tree changes
 	// Joplin's Trash, shown as a node at the bottom of the tree (as in Joplin's
 	// sidebar). TRASH_ID is the id Joplin itself gives its virtual Trash folder;
@@ -76,7 +78,7 @@
 		const trashed = noteId && trashNote(noteId);
 		if (trashed) selectedFolder = trashTree.nodes.has(trashed.parent_id) ? trashed.parent_id : TRASH_ID;
 	}
-	const trashNote = id => (state.trash && trashTree ? state.trash.notes.find(n => n.id === id) : null);
+	const trashNote = id => (trashTree ? trashNoteById.get(id) || null : null);
 
 	const ICON = {
 		newSub: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM8 7v4M6 9h4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -192,9 +194,18 @@
 	const filter = el('input', 'ot-search');
 	filter.type = 'search';
 	filter.placeholder = 'Filter notes…';
-	filter.addEventListener('input', () => { query = filter.value; render(); });
+	// Short delay: with many notes a one-letter filter matches most of them, and
+	// rendering that on every key press makes typing lag.
+	const FILTER_DELAY = 150;
+	let filterTimer;
+	filter.addEventListener('input', () => {
+		clearTimeout(filterTimer);
+		filterTimer = setTimeout(() => { query = filter.value; render(); }, FILTER_DELAY);
+	});
 	filter.addEventListener('keydown', e => {
-		if (e.key === 'Escape') { filter.value = ''; query = ''; render(); }
+		if (e.key === 'Escape') { clearTimeout(filterTimer); filter.value = ''; query = ''; render(); }
+		// ↓ moves into the list (enterList): show the filter typed so far first.
+		if (e.key === 'ArrowDown' && query !== filter.value) { clearTimeout(filterTimer); query = filter.value; render(); }
 	});
 
 	// Search box: like the one above Joplin's note list. Searches note titles and
@@ -683,27 +694,26 @@
 	window.addEventListener('blur', closeContextMenu);
 	window.addEventListener('resize', closeContextMenu);
 
-	function attachContextMenu(row, item) {
+	// What a row stands for, in data-* attributes (read back by rowItem()).
+	// Rows have no listeners of their own: one handler on the list serves them
+	// all (see "row clicks"), so a render only builds elements.
+	function markRow(row, item) {
 		row.dataset.kind = item.kind;
 		if (item.trash) row.dataset.trash = '1';
 		if (item.recent) row.dataset.recent = '1';
 		if (item.fav) row.dataset.fav = '1';
 		if (item.favRoot) row.dataset.favroot = '1';
 		row.draggable = !item.trash && item.kind !== 'trash'; // see "drag and drop"
-		row.addEventListener('contextmenu', e => {
-			e.preventDefault();
-			e.stopPropagation();
-			if (multi.size > 1 && multi.has(keyOf(item))) { showMultiMenu(e.clientX, e.clientY); return; }
-			clearMulti(); // right-click outside the selection acts on that item alone
-			showContextMenu(e.clientX, e.clientY, item, row);
-		});
 	}
 
 	// Replaces the item's label with a text box. Enter or leaving the box saves,
 	// Escape cancels.
 	// `row`: the row to edit in (a note can also have a row in Recent).
 	function startRename(item, row) {
-		row = row || rowFor(item);
+		// A render since the menu opened replaced the row: a detached one can't
+		// take the focus, the box would never lose it, and `editing` would stay
+		// set (render and the key and click handlers would stop for good).
+		if (!row || !row.isConnected) row = rowFor(item);
 		const label = row && row.querySelector('.ot-label, .ot-resulttitle');
 		if (!label) return;
 		editing = item.id;
@@ -725,7 +735,7 @@
 			editing = '';
 			if (save && title && title !== item.title) {
 				// Show the new name at once; the plugin confirms it right after.
-				const target = (item.kind === 'folder' ? state.folders : state.notes).find(x => x.id === item.id);
+				const target = itemData({ kind: item.kind, id: item.id });
 				if (target) target.title = title;
 				rebuild();
 				send({ name: 'rename', kind: item.kind, id: item.id, title });
@@ -949,13 +959,7 @@
 		}
 		row.appendChild(el('span', 'ot-chevron ot-spacer'));
 		row.appendChild(text);
-		row.addEventListener('click', () => {
-			// Joplin opens a trashed note read-only, with its "in the trash" banner.
-			const folder = inTrash && !trashTree.nodes.has(note.parent_id) ? TRASH_ID : note.parent_id;
-			if (selectedFolder !== folder) { selectedFolder = folder; paintSelection(); }
-			send({ name: 'openNote', id: note.id });
-		});
-		attachContextMenu(row, { kind: 'note', id: note.id, title: note.title, trash: !!inTrash, recent: !!inRecent, fav: !!fav, favRoot: !!(fav && fav.root) });
+		markRow(row, { kind: 'note', id: note.id, trash: inTrash, recent: inRecent, fav: !!fav, favRoot: !!(fav && fav.root) });
 		return row;
 	}
 
@@ -981,10 +985,7 @@
 		const raw = icons.get(folder.id) || '';
 		const cached = iconNodes.get(folder.id);
 		if (!cached || cached.raw !== raw) iconNodes.set(folder.id, { raw, node: buildFolderIcon(raw) });
-		const node = iconNodes.get(folder.id).node.cloneNode(true);
-		const img = node.querySelector('img');
-		if (img) img.addEventListener('error', () => useDefaultIcon(node));
-		return node;
+		return iconNodes.get(folder.id).node.cloneNode(true); // a broken image: see the list's error handler
 	}
 
 	function useDefaultIcon(box) {
@@ -1045,15 +1046,7 @@
 		const item = el('div', 'ot-item');
 		const row = el('div', 'ot-row ot-folder' + (isOpen ? ' ot-open' : '') + (id === selectedFolder ? ' ot-selected' : ''));
 		row.dataset.id = id;
-		const chevron = el('span', 'ot-chevron', ICON.chevron);
-		chevron.addEventListener('click', e => {
-			e.stopPropagation();
-			if (searching) return;
-			if (expanded.has(openKey)) expanded.delete(openKey); else expanded.add(openKey);
-			persistExpanded();
-			render();
-		});
-		row.appendChild(chevron);
+		row.appendChild(el('span', 'ot-chevron', ICON.chevron));
 		if (iconsOn) row.appendChild(inTrash ? folderIconBox(DEFAULT_ICON) : folderIcon(node.folder));
 		const text = el('span', 'ot-label');
 		if (isEncrypted(node.folder)) fillEncrypted(text); else fillLabel(text, node.folder.title || 'Untitled');
@@ -1063,20 +1056,7 @@
 		const n = showCounts ? noteCount(id, inTrash) : 0;
 		if (n) row.appendChild(el('span', 'ot-count', String(n)));
 
-		// Click selects the notebook (opens it in Joplin, like the sidebar) and
-		// expands it. The arrow collapses and expands.
-		row.addEventListener('click', () => {
-			selectedFolder = id;
-			if (!searching && !expanded.has(openKey)) {
-				expanded.add(openKey);
-				persistExpanded();
-				render();
-			} else {
-				paintSelection();
-			}
-			if (!inTrash) send({ name: 'openFolder', id }); // Joplin can't open a trashed notebook
-		});
-		attachContextMenu(row, { kind: 'folder', id, title: node.folder.title, trash: !!inTrash, fav: !!fav, favRoot });
+		markRow(row, { kind: 'folder', id, trash: inTrash, fav: !!fav, favRoot });
 		item.appendChild(row);
 
 		if (isOpen) {
@@ -1105,29 +1085,12 @@
 		const row = el('div', 'ot-row ot-folder ot-trash' + (isOpen ? ' ot-open' : '') + (selectedFolder === TRASH_ID ? ' ot-selected' : ''));
 		row.dataset.id = TRASH_ID;
 		const empty = !trashTree.roots.length && !trashTree.rootNotes.length;
-		const chevron = el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron);
-		chevron.addEventListener('click', e => {
-			e.stopPropagation();
-			if (expanded.has(TRASH_ID)) expanded.delete(TRASH_ID); else expanded.add(TRASH_ID);
-			persistExpanded();
-			render();
-		});
-		row.appendChild(chevron);
+		row.appendChild(el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron));
 		row.appendChild(el('span', 'ot-foldericon ot-trashicon', ICON.trash));
 		row.appendChild(el('span', 'ot-label', 'Trash'));
 		const n = showCounts ? state.trash.notes.length : 0;
 		if (n) row.appendChild(el('span', 'ot-count', String(n)));
-		row.addEventListener('click', () => {
-			selectedFolder = TRASH_ID;
-			if (!expanded.has(TRASH_ID) && !empty) {
-				expanded.add(TRASH_ID);
-				persistExpanded();
-				render();
-			} else {
-				paintSelection();
-			}
-		});
-		attachContextMenu(row, { kind: 'trash', id: TRASH_ID, title: 'Trash' });
+		markRow(row, { kind: 'trash', id: TRASH_ID });
 		item.appendChild(row);
 		if (isOpen && !empty) {
 			const children = el('div', 'ot-children');
@@ -1149,20 +1112,10 @@
 		row.dataset.id = FAV_ID;
 		row.dataset.kind = 'favorites';
 		const empty = !favList.length;
-		const chevron = el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron);
-		chevron.addEventListener('click', e => {
-			e.stopPropagation();
-			setOpen(FAV_ID, !expanded.has(FAV_ID));
-		});
-		row.appendChild(chevron);
+		row.appendChild(el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron));
 		row.appendChild(el('span', 'ot-foldericon ot-favicon', ICON.star));
 		row.appendChild(el('span', 'ot-label', 'Favorites'));
 		row.title = empty ? 'Right-click a note or notebook > Add to Favorites, or drop it here' : '';
-		row.addEventListener('click', () => {
-			selectedFolder = FAV_ID;
-			if (!expanded.has(FAV_ID) && !empty) setOpen(FAV_ID, true); else paintSelection();
-		});
-		row.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); closeContextMenu(); });
 		item.appendChild(row);
 		if (isOpen && !empty) {
 			const children = el('div', 'ot-children');
@@ -1184,19 +1137,9 @@
 		row.dataset.id = RECENT_ID;
 		row.dataset.kind = 'recent';
 		const empty = !recentList.length;
-		const chevron = el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron);
-		chevron.addEventListener('click', e => {
-			e.stopPropagation();
-			setOpen(RECENT_ID, !expanded.has(RECENT_ID));
-		});
-		row.appendChild(chevron);
+		row.appendChild(el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron));
 		row.appendChild(el('span', 'ot-foldericon ot-recenticon', ICON.recent));
 		row.appendChild(el('span', 'ot-label', 'Recent'));
-		row.addEventListener('click', () => {
-			selectedFolder = RECENT_ID;
-			if (!expanded.has(RECENT_ID) && !empty) setOpen(RECENT_ID, true); else paintSelection();
-		});
-		row.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); closeContextMenu(); });
 		item.appendChild(row);
 		if (isOpen && !empty) {
 			const children = el('div', 'ot-children');
@@ -1235,8 +1178,7 @@
 			row.appendChild(title);
 			row.appendChild(where);
 			row.title = displayTitle(note) + '\n' + where.textContent;
-			row.addEventListener('click', () => send({ name: 'openNote', id: note.id }));
-			attachContextMenu(row, { kind: 'note', id: note.id, title: note.title });
+			markRow(row, { kind: 'note', id: note.id });
 			wrap.appendChild(row);
 		}
 		if (!hits.length) wrap.appendChild(el('div', 'ot-empty', 'No results'));
@@ -1305,8 +1247,80 @@
 		paintCursor();
 	}, true);
 
+	// ---- row clicks -------------------------------------------------------
+	// One click, one right-click and one image-error handler for every row
+	// (rows carry what they stand for in data-*: rowItem). The capture handler
+	// above runs first and stops modified clicks (multiselection) before these.
+	const sectionEmpty = kind => (kind === 'trash' ? !trashTree || (!trashTree.roots.length && !trashTree.rootNotes.length)
+		: kind === 'recent' ? !recentList.length : !favList.length);
+	const headerId = { trash: TRASH_ID, recent: RECENT_ID, favorites: FAV_ID };
+
+	// The arrow: collapses and expands (not while filtering: all open then).
+	function chevronClick(it) {
+		if (isSectionHeader(it)) { setOpen(headerId[it.kind], !expanded.has(headerId[it.kind])); return; }
+		if (searchingTree()) return;
+		const key = openKeyOf(it);
+		setOpen(key, !expanded.has(key));
+	}
+
+	function rowClick(row, it) {
+		if (row.classList.contains('ot-result')) { send({ name: 'openNote', id: it.id }); return; }
+		if (it.kind === 'note') {
+			// Joplin opens a trashed note read-only, with its "in the trash" banner.
+			const note = itemData(it);
+			if (!note) return;
+			const folder = it.trash && !trashTree.nodes.has(note.parent_id) ? TRASH_ID : note.parent_id;
+			if (selectedFolder !== folder) { selectedFolder = folder; paintSelection(); }
+			send({ name: 'openNote', id: it.id });
+			return;
+		}
+		if (isSectionHeader(it)) {
+			// Selects the node and opens it (an empty one has nothing to open).
+			const id = headerId[it.kind];
+			selectedFolder = id;
+			if (!expanded.has(id) && !sectionEmpty(it.kind)) setOpen(id, true); else paintSelection();
+			return;
+		}
+		// A notebook: selects it (opens it in Joplin, like the sidebar) and expands it.
+		selectedFolder = it.id;
+		const key = openKeyOf(it);
+		if (!searchingTree() && !expanded.has(key)) setOpen(key, true); else paintSelection();
+		if (!it.trash) send({ name: 'openFolder', id: it.id }); // Joplin can't open a trashed notebook
+	}
+
+	list.addEventListener('click', e => {
+		const row = e.target.closest && e.target.closest('[data-kind]');
+		if (!row || !list.contains(row)) return;
+		const it = rowItem(row);
+		const chevron = e.target.closest('.ot-chevron');
+		if (chevron && it.kind !== 'note' && !chevron.classList.contains('ot-spacer')) { chevronClick(it); return; }
+		rowClick(row, it);
+	});
+
+	list.addEventListener('contextmenu', e => {
+		const row = e.target.closest && e.target.closest('[data-kind]');
+		if (!row || !list.contains(row)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const it = rowItem(row);
+		if (it.kind === 'recent' || it.kind === 'favorites') { closeContextMenu(); return; }
+		if (multi.size > 1 && multi.has(keyOf(it))) { showMultiMenu(e.clientX, e.clientY); return; }
+		clearMulti(); // right-click outside the selection acts on that item alone
+		const data = itemData(it);
+		it.title = it.kind === 'trash' ? 'Trash' : data ? data.title : '';
+		showContextMenu(e.clientX, e.clientY, it, row);
+	});
+
+	// A notebook icon image that can't be shown gets the default icon. Error
+	// events don't bubble: caught on the way down.
+	list.addEventListener('error', e => {
+		const box = e.target && e.target.tagName === 'IMG' && e.target.closest('.ot-foldericon');
+		if (box) useDefaultIcon(box);
+	}, true);
+
 	// Drops items that no longer exist (deleted, trashed, moved away by synchronisation).
 	function pruneMulti() {
+		if (!multi.size) return;
 		const t = state.trash || { folders: [], notes: [] };
 		const folderIds = new Set((multiTrash() ? t.folders : state.folders).map(f => f.id));
 		const noteIds = new Set((multiTrash() ? t.notes : state.notes).map(n => n.id));
@@ -1390,6 +1404,8 @@
 	// restored. Recent stays in modified-time order.
 	function rebuild() {
 		noteById = new Map(state.notes.map(n => [n.id, n]));
+		trashNoteById = new Map(state.trash ? state.trash.notes.map(n => [n.id, n]) : []);
+		trashFolderById = new Map(state.trash ? state.trash.folders.map(f => [f.id, f]) : []);
 		shownNotes = T.visibleNotes(state.notes, state.todos.showCompleted);
 		tree = T.buildTree(state.folders, shownNotes, treeSort()); counts = null;
 		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, treeSort()) : null; trashCounts = null;
@@ -1407,8 +1423,29 @@
 	// `initial`: the first load. Later pushes don't touch `expanded`: the panel
 	// owns it once loaded, and a push built just before the plugin heard of a
 	// change here (setExpanded) would close a notebook that was just opened.
+	// A list from the plugin: whole (an array) or { upsert, remove } since the
+	// last push (see "tree pushes" in index.ts). Unchanged: the same array.
+	function mergeList(old, d) {
+		if (Array.isArray(d)) return d;
+		if (!d || (!d.upsert.length && !d.remove.length)) return old || [];
+		const byId = new Map((old || []).map(x => [x.id, x]));
+		d.remove.forEach(id => byId.delete(id));
+		d.upsert.forEach(x => byId.set(x.id, x));
+		return Array.from(byId.values());
+	}
+	let drawnKey = ''; // what the last rebuild drew, besides the lists
+
 	function setState(data, revealSelected, initial) {
-		state = data;
+		const prev = state;
+		const folders = mergeList(prev.folders, data.folders);
+		const notes = mergeList(prev.notes, data.notes);
+		const trash = data.trash ? {
+			folders: mergeList(prev.trash && prev.trash.folders, data.trash.folders),
+			notes: mergeList(prev.trash && prev.trash.notes, data.trash.notes),
+		} : null;
+		const listsChanged = folders !== prev.folders || notes !== prev.notes
+			|| (trash ? !prev.trash || trash.folders !== prev.trash.folders || trash.notes !== prev.trash.notes : !!prev.trash);
+		state = Object.assign({}, data, { folders, notes, trash });
 		if (data.fontSize) applyFontSize(data.fontSize);
 		showIcons = data.showIcons !== false;
 		showCounts = !!data.showCounts;
@@ -1423,6 +1460,16 @@
 		const known = new Set(state.folders.map(f => f.id));
 		for (const id of Array.from(icons.keys())) if (!known.has(id)) { icons.delete(id); iconNodes.delete(id); }
 		if (!state.todos) state.todos = { showCompleted: true, onTop: true };
+		// Nothing the tree draws changed (only the selection, the navigation or
+		// the synchronisation state): repaint, don't rebuild every row.
+		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, showIcons, showCounts]);
+		const same = !initial && !revealSelected && !listsChanged && !Object.keys(sent).length && key === drawnKey;
+		drawnKey = key;
+		if (same) {
+			followNoteFolder(state.selected);
+			paintSelection();
+			return;
+		}
 		rebuild();
 		pruneMulti();
 		followNoteFolder(state.selected); // also picks up a note moved to another notebook
@@ -1442,7 +1489,7 @@
 	function revealNote(noteId, doRender) {
 		let added = false;
 		const trashed = trashNote(noteId);
-		const ids = trashed ? [...T.ancestorIds(trashTree, noteId, state.trash.notes), TRASH_ID] : T.ancestorIds(tree, noteId, state.notes);
+		const ids = trashed ? [...T.ancestorIds(trashTree, noteId, trashNoteById), TRASH_ID] : T.ancestorIds(tree, noteId, noteById);
 		for (const id of ids) {
 			if (!expanded.has(id)) { expanded.add(id); added = true; }
 		}
@@ -1513,10 +1560,11 @@
 	}
 
 	function itemData(it) {
-		if (it.kind === 'trash') return null;
-		if (it.kind === 'note' && !it.trash) return noteById.get(it.id);
-		const t = it.trash ? state.trash || { folders: [], notes: [] } : state;
-		return (it.kind === 'folder' ? t.folders : t.notes).find(x => x.id === it.id);
+		if (it.kind === 'note') return (it.trash ? trashNoteById : noteById).get(it.id);
+		if (it.kind !== 'folder') return null;
+		if (it.trash) return trashFolderById.get(it.id);
+		const node = tree.nodes.get(it.id);
+		return node ? node.folder : undefined;
 	}
 
 	// The row of the notebook (or Trash) a row sits in, from the DOM: the same
@@ -1685,7 +1733,7 @@
 	webviewApi.onMessage(message => {
 		const msg = message.message || message;
 		if (msg.name === 'tree') {
-			setState(msg.data, false);
+			takeTree(msg.data);
 		} else if (msg.name === 'focusSearch') {
 			openSearch();
 		} else if (msg.name === 'showCounts') {
@@ -1739,13 +1787,57 @@
 		}
 	});
 
+	// ---- tree pushes ------------------------------------------------------
+	// Pushes carry only what changed and build on the previous one (base ->
+	// version; see index.ts). They are applied in order; one that arrives
+	// early waits, and a missing one makes the panel ask for the whole tree
+	// again (getTree with `cached`: nothing is reloaded in the plugin).
+	let treeVersion = -1;
+	let loaded = false;
+	let catchingUp = false;
+	let waiting = [];
+	// A push ahead of a missing one first waits this long for it (messages can
+	// overtake each other, the getTree reply and pushes most of all).
+	const GAP_WAIT = 1000;
+	let gapTimer = 0;
+	function takeTree(data) {
+		waiting.push(data);
+		drainTrees();
+	}
+	function drainTrees() {
+		waiting = waiting.filter(d => d.version > treeVersion).sort((a, b) => a.version - b.version);
+		if (!loaded || catchingUp) return;
+		while (waiting.length && waiting[0].base === treeVersion) {
+			const d = waiting.shift();
+			treeVersion = d.version;
+			setState(d, false);
+		}
+		clearTimeout(gapTimer);
+		if (waiting.length) gapTimer = setTimeout(catchUp, GAP_WAIT);
+	}
+	function takeWhole(data, reveal) {
+		if (typeof data.version === 'number' && data.version <= treeVersion) return; // older than what is shown
+		treeVersion = typeof data.version === 'number' ? data.version : treeVersion;
+		setState(data, reveal, !loaded);
+		loaded = true;
+		drainTrees();
+	}
+	function catchUp() {
+		if (catchingUp) return;
+		catchingUp = true;
+		send({ name: 'getTree', cached: true }).then(data => {
+			catchingUp = false;
+			if (data && Array.isArray(data.folders)) takeWhole(data, false); else drainTrees();
+		}).catch(() => { catchingUp = false; setTimeout(drainTrees, 2000); });
+	}
+
 	tree = T.buildTree([], [], state.sort);
 	renderNav();
 	render();
 	// Retried: if the first request fails, the panel would otherwise stay empty.
 	(function loadTree() {
 		send({ name: 'getTree' }).then(data => {
-			if (data && Array.isArray(data.folders)) setState(data, true, true); else setTimeout(loadTree, 2000);
+			if (data && Array.isArray(data.folders)) takeWhole(data, true); else setTimeout(loadTree, 2000);
 		}).catch(() => setTimeout(loadTree, 2000));
 	})();
 })();

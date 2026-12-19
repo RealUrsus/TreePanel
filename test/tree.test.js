@@ -33,6 +33,7 @@ assert.strictEqual(filterTree(t, 'zzz').roots.length, 0);
 
 assert.deepStrictEqual(ancestorIds(t, 'n3', notes), ['d', 'c', 'b'], 'ancestors nearest first');
 assert.deepStrictEqual(ancestorIds(t, 'n5', notes), []);
+assert.deepStrictEqual(ancestorIds(t, 'n3', new Map(notes.map(n => [n.id, n]))), ['d', 'c', 'b'], 'notes as a Map by id');
 
 // sort modes
 const dated = [
@@ -90,6 +91,14 @@ assert.deepStrictEqual(recentNotes(dated, 0), [], 'zero: none');
 assert.deepStrictEqual(ids(recentNotes(dated, 25)), ['a', 'c', 'b'], 'limit above the count');
 assert.deepStrictEqual(ids(dated), ['a', 'b', 'c'], 'input left unsorted');
 assert.deepStrictEqual(ids(recentNotes([{ id: 'y', title: 'B', user_updated_time: 5 }, { id: 'x', title: 'A', user_updated_time: 5 }, { id: 'z', title: 'C' }], -1)), ['x', 'y', 'z'], 'ties by title, no date last');
+// The bounded selection gives the same notes in the same order as sorting all
+// of them, ties (same time and title) included.
+{
+	const many = [];
+	for (let i = 0; i < 500; i++) many.push({ id: 'm' + i, title: 'T' + (i % 7), user_updated_time: (i * 7919) % 40 });
+	const full = ids(recentNotes(many, -1));
+	for (const k of [1, 10, 25, 100, 499]) assert.deepStrictEqual(ids(recentNotes(many, k)), full.slice(0, k), 'top ' + k);
+}
 
 // to-do options
 const todos = [

@@ -18,6 +18,13 @@ An Obsidian-like file explorer for Joplin. Notebooks and notes appear in one col
 
 Off by default: turn it on in Tools > Options > Tree Panel > Show Favorites.
 
+**Fixed in 1.2.1:**
+- The Trash node now lists everything in Joplin's Trash, including items deleted before Joplin started.
+- The conflict marker next to the synchronisation button also finds conflicts from earlier synchronisations.
+- Delete permanently on a trashed notebook now deletes it and everything in it.
+- Rename no longer leaves the panel unresponsive when the tree refreshes while the right-click menu is open.
+- Faster with many notebooks and notes: the tree updates only what changed and redraws only when something it shows changed, notebook changes are checked with lighter requests, and the filter box waits until you stop typing.
+
 ### Earlier releases
 
 > **New in 1.1.1:**
@@ -106,7 +113,7 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 - Favorites at the top of the tree: the notes and notebooks you pick, in your own order, synchronised to your other devices, without changing your notes or notebooks (off by default)
 - Recent at the top of the tree: your most recently modified notes, newest first, like Joplin's "All notes" sorted by modified time. Choose how many in the options (10, 25, 50, 100 or all; 25 by default), or turn it off. Notes edited on another device move up after a synchronisation
 - Filter box: narrows the tree by title as you type and highlights the match
-- Search box: searches the text of all notes, with Joplin's search syntax (Ctrl/Cmd+F in the panel)
+- Search box: searches the text of all notes, with Joplin's search syntax, and lists up to 1,000 results (Ctrl/Cmd+F in the panel)
 - Sort notes by title, modified time or created time, in either direction. Optionally hide completed to-dos or list uncompleted to-dos first
 
 **Organize**
@@ -151,6 +158,7 @@ Commands (assignable in Keyboard Shortcuts):
 
 - Joplin does not let plugins move panels, so the one-time drag to the left is manual.
 - Notebooks always sort by name. Date sorting applies to notes only.
+- Moving a note in the tree (drag and drop or Move to notebook) updates its modified date, so it moves to the top of Recent. Joplin's own move keeps the date, but plugins can only move notes in a way that updates it.
 - Desktop only.
 
 ## Development

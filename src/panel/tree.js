@@ -80,8 +80,9 @@
 	}
 
 	// Ids of the folders that contain the given note, nearest first.
+	// `notes`: an array, or a Map by id (no search through every note).
 	function ancestorIds(tree, noteId, notes) {
-		const note = notes.find(n => n.id === noteId);
+		const note = notes instanceof Map ? notes.get(noteId) : notes.find(n => n.id === noteId);
 		const out = [];
 		let id = note && note.parent_id;
 		while (id && tree.nodes.has(id) && !out.includes(id)) {
@@ -161,8 +162,19 @@
 	// on non-edits (for example plugin user data).
 	function recentNotes(notes, limit) {
 		if (!limit || !notes) return [];
-		const sorted = notes.slice().sort((a, b) => ((b.user_updated_time || 0) - (a.user_updated_time || 0)) || byTitle(a, b));
-		return limit < 0 ? sorted : sorted.slice(0, limit);
+		const cmp = (a, b) => ((b.user_updated_time || 0) - (a.user_updated_time || 0)) || byTitle(a, b);
+		if (limit < 0 || limit >= notes.length) return notes.slice().sort(cmp);
+		// Keeps only the newest `limit` in order, instead of sorting every note to
+		// show a few. Ties keep their input order, as the stable sort above does.
+		const top = [];
+		for (const n of notes) {
+			if (top.length === limit && cmp(n, top[limit - 1]) >= 0) continue;
+			let i = top.length;
+			while (i > 0 && cmp(n, top[i - 1]) < 0) i--;
+			top.splice(i, 0, n);
+			if (top.length > limit) top.pop();
+		}
+		return top;
 	}
 
 	// The notes to show: all of them, or without completed to-dos when

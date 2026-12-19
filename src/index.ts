@@ -16,6 +16,10 @@ const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time', 'encryption_a
 // them, so those must be filtered here.
 const ONE_NOTE_FIELDS = [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id', 'created_time'];
 const POLL_MS = 2000;
+// Joplin's REST routes test flags as strings (`request.query.include_deleted
+// === '1'`), and the plugin API passes the query on as it is: a number 1 is
+// silently ignored. Always pass '1'.
+const SEARCH_MAX = 1000; // search results listed
 
 const folders = new Map<string, Folder>();
 const notes = new Map<string, Note>();
@@ -73,11 +77,16 @@ const STORE_RETRY_MS = 15000;
 const RECENT_ID = 'ot-recent';
 // How many notes the Recent node shows: 0 when it is hidden (showRecent),
 // -1 for all.
-async function getRecentCount(): Promise<number> {
-	if (!await joplin.settings.value('showRecent')) return 0;
-	const n = Math.round(Number(await joplin.settings.value('recentCount')));
+function recentCountFrom(s: Settings): number {
+	if (!s.showRecent) return 0;
+	const n = Math.round(Number(s.recentCount));
 	return Number.isFinite(n) && n !== 0 ? n : 25;
 }
+
+// Each plugin API call is a message to Joplin's main process: read the
+// settings needed together in one call (joplin.settings.values).
+type Settings = Record<string, any>;
+const readSettings = (keys: string[]): Promise<Settings> => joplin.settings.values(keys);
 let panel: string;
 let eventCursor: string | undefined;
 
@@ -315,16 +324,39 @@ function setIcon(id: string, version: string, icon: unknown) {
 
 // Joplin's events API only reports note changes (item_changes never holds
 // folders), so this is also how folder changes are found: the light folder
-// list is fetched on every poll and compared with the last one. Any edit to a
-// notebook (title, parent, icon) changes its updated_time.
+// list is fetched (see pollFolders for when) and compared with the last one.
+// Any edit to a notebook (title, parent, icon) changes its updated_time.
 let folderSig: string | null = null; // null until the first load
+// Reading every notebook on each poll costs a request per 100 of them. The
+// poll reads only the newest updated_time (any local create, edit, move,
+// trash or restore raises it) and reads the full list when that changed, at
+// least every FOLDER_FULL_CHECK_MS, during and after a synchronisation (pulled
+// notebooks keep their own, possibly older, times) and after note events from
+// synchronisation, decryption or a deletion (a notebook deleted for good, or
+// decrypted, keeps the newest time as it was).
+const FOLDER_FULL_CHECK_MS = 30000;
+let folderNewest = ''; // newest updated_time seen by the last full read
+let folderFullCheckAt = 0; // when the next full read is due
+const requestFolderCheck = () => { folderFullCheckAt = 0; };
+
+// The poll's folder check. Returns true if the folders changed.
+async function pollFolders(): Promise<boolean> {
+	if (folderSig !== null && !sync.syncing && Date.now() < folderFullCheckAt) {
+		const r = await joplin.data.get(['folders'], { fields: ['id', 'updated_time'], include_deleted: '1', order_by: 'updated_time', order_dir: 'DESC', limit: 1 });
+		const newest = r.items.length ? String(r.items[0].updated_time) : '';
+		if (newest === folderNewest) return false;
+	}
+	return loadFolders();
+}
 
 // Reloads the folders if they changed. Returns true if they did.
 async function loadFolders(): Promise<boolean> {
 	// Trashed notebooks come too (include_deleted), so trashing and restoring change the signature.
-	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time', 'created_time'], { include_deleted: 1 });
+	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time', 'created_time'], { include_deleted: '1' });
 	// encryption_applied: decryption does not change updated_time.
 	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}:${f.encryption_applied ? 1 : 0}`).sort().join('|');
+	folderNewest = all.length ? String(all.reduce((m, f) => Math.max(m, Number(f.updated_time) || 0), 0)) : '';
+	folderFullCheckAt = Date.now() + FOLDER_FULL_CHECK_MS;
 	if (sig === folderSig) return false;
 	const firstLoad = folderSig === null;
 	if (!firstLoad) noteLocalChange(); // the first load is not a change
@@ -405,7 +437,7 @@ async function loadAll() {
 	for (let attempt = 0; attempt < 3; attempt++) {
 		let before: string | undefined;
 		try { before = (await joplin.data.get(['events'], {})).cursor; } catch (_e) { /* no check */ }
-		rows = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id', 'created_time'], { include_deleted: 1, include_conflicts: 1 });
+		rows = await fetchAll(['notes'], [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id', 'created_time'], { include_deleted: '1', include_conflicts: '1' });
 		// A row removed while the pages were read shifts the ones after it, and
 		// one of them is skipped: read again. (Added and changed notes are safe:
 		// the poll fetches each of them from its event.)
@@ -550,7 +582,7 @@ async function refreshFavorites(): Promise<boolean> {
 				const theirs = await readFavorites(copy.id, true);
 				if (!theirs) continue; // can't be read: left as it is
 				if (!await writeFavorites(list => mergeFavorites(list, theirs))) break;
-				await joplin.data.delete(['notes', copy.id], { permanent: 1 });
+				await joplin.data.delete(['notes', copy.id], { permanent: '1' });
 				serviceNotes.delete(copy.id);
 			}
 		}
@@ -567,8 +599,9 @@ async function removeDeletedFavorites(): Promise<boolean> {
 	if (!favoritesToRemove.size) return false;
 	const ids = Array.from(favoritesToRemove).filter(id => !notes.has(id) && !folders.has(id));
 	favoritesToRemove.clear();
-	if (!favorites || !ids.some(id => favorites.some(f => f.id === id))) return false;
+	// A local copy: TypeScript drops the null check on the module variable inside the callback.
 	const before = favorites;
+	if (!before || !ids.some(id => before.some(f => f.id === id))) return false;
 	try {
 		await writeFavorites(list => removeFavorites(list, ids));
 	} catch (e) {
@@ -663,7 +696,7 @@ function conflictsView() {
 	const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title);
 	const noteList = Array.from(conflictNotes.values()).sort(byTitle);
 	const attachmentFolders = new Set(Array.from(folders.values()).filter(f => !f.parent_id && f.title === ATTACHMENT_CONFLICTS_FOLDER).map(f => f.id));
-	const attachmentList = Array.from(notes.values()).filter(n => attachmentFolders.has(n.parent_id)).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+	const attachmentList = (attachmentFolders.size ? Array.from(notes.values()).filter(n => attachmentFolders.has(n.parent_id)) : []).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
 	return {
 		notes: noteList.length,
 		attachments: attachmentList.length,
@@ -725,8 +758,8 @@ const SORT_MODES: Record<string, { field: string; desc: boolean }> = {
 	'created-asc': { field: 'created', desc: false },
 };
 
-async function resolveSort() {
-	let mode: string = await joplin.settings.value('sortMode');
+function sortFrom(s: Settings) {
+	let mode: string = s.sortMode;
 	if (!SORT_MODES[mode]) mode = 'name-asc'; // also the removed 'joplin' mode
 	return { mode, ...SORT_MODES[mode] };
 }
@@ -771,11 +804,12 @@ const FONT_STACKS: Record<string, string> = {
 // Returns the CSS font-family to use, or '' to keep Joplin's own font. A custom
 // name typed in the settings wins over the list. Only plain font-name characters
 // are allowed, so nothing typed there can break out of the CSS declaration.
-async function getFontFamily(): Promise<string> {
-	const custom = String(await joplin.settings.value('customFontFamily') || '').replace(/[^\p{L}\p{N} ,'"._-]/gu, '').trim();
+function fontFamilyFrom(s: Settings): string {
+	const custom = String(s.customFontFamily || '').replace(/[^\p{L}\p{N} ,'"._-]/gu, '').trim();
 	if (custom) return custom;
-	return FONT_STACKS[await joplin.settings.value('fontFamily')] || '';
+	return FONT_STACKS[s.fontFamily] || '';
 }
+const getFontFamily = async () => fontFamilyFrom(await readSettings(['customFontFamily', 'fontFamily']));
 
 // Palettes taken from Joplin's own themes: background, text, faded text, divider, selection.
 const THEMES: Record<string, { bg: string; text: string; faded: string; divider: string; selected: string }> = {
@@ -801,12 +835,12 @@ function cleanColor(value: unknown): string {
 // CSS variables for the panel's colors.
 // A custom text or background color is applied on top of the chosen theme, and
 // the secondary colors (faded text, divider, selection, hover) are derived from it.
-async function getThemeVars(): Promise<Record<string, string>> {
-	const base = THEMES[await joplin.settings.value('theme')];
+function themeVarsFrom(s: Settings): Record<string, string> {
+	const base = THEMES[s.theme];
 	// No fixed palette: the Tree Panel theme, the colors of Joplin's own sidebar.
 	// Unknown values (the old 'sidebar' and the removed 'joplin') get it too.
-	const customText = cleanColor(await joplin.settings.value('textColor'));
-	const customBg = cleanColor(await joplin.settings.value('backgroundColor'));
+	const customText = cleanColor(s.textColor);
+	const customBg = cleanColor(s.backgroundColor);
 
 	// The real Joplin theme colors are only known to the panel, so they are
 	// referenced through CSS variables there.
@@ -828,9 +862,10 @@ async function getThemeVars(): Promise<Record<string, string>> {
 	vars['--joplin-color'] = text;
 	return vars;
 }
+const getThemeVars = async () => themeVarsFrom(await readSettings(['theme', 'textColor', 'backgroundColor']));
 
-async function getFontSize(): Promise<number> {
-	const n = Number(await joplin.settings.value('fontSize'));
+function fontSizeFrom(s: Settings): number {
+	const n = Number(s.fontSize);
 	return Number.isFinite(n) ? Math.min(28, Math.max(9, Math.round(n))) : 13;
 }
 
@@ -843,47 +878,114 @@ function takeUnsentIcons(): Record<string, string> {
 	return out;
 }
 
-async function snapshot() {
-	const [sort, fontSize, fontFamily, themeVars, showIcons, showCounts, selected, syncState, showTrash, recent, showCompleted, todosOnTop, showFavorites] = await Promise.all([
-		resolveSort(),
-		getFontSize(),
-		getFontFamily(),
-		getThemeVars(),
-		joplin.settings.value('showNotebookIcons'),
-		joplin.settings.value('showNoteCounts'),
+const SNAPSHOT_SETTINGS = [
+	'sortMode', 'fontSize', 'customFontFamily', 'fontFamily', 'theme', 'textColor', 'backgroundColor',
+	'showNotebookIcons', 'showNoteCounts', 'showTrash', 'showRecent', 'recentCount',
+	'showCompletedTodos', 'uncompletedTodosOnTop', 'showFavorites',
+];
+
+// ---- tree pushes: only what changed ---------------------------------------------
+//
+// The lists (notebooks, notes, the Trash) are sent whole only when the panel
+// asks (getTree: on load, or to catch up after a missed push). Every other
+// push carries, per list, the items added or changed since the last push
+// ({ upsert, remove }), and a push that changes nothing is not sent. Each push
+// has a version and the version it builds on (base): the panel applies pushes
+// in order and asks for the whole tree again when one is missing.
+// Anything the panel changes on its own ahead of the plugin (a rename shows
+// the new title at once) must be sent again: see resendItem().
+
+type ListDelta = any[] | { upsert: any[]; remove: string[] };
+const sentLists = { folders: new Map<string, string>(), notes: new Map<string, string>(), trashFolders: new Map<string, string>(), trashNotes: new Map<string, string>() };
+let trashSent = false; // the panel has the Trash lists
+let treeVersion = 0;
+let sentRest = ''; // the rest of the last push (settings, Favorites...), to skip unchanged ones
+
+// The list whole (`full`), or what changed since it was last sent.
+function listDelta(sent: Map<string, string>, items: { id: string }[], full: boolean): ListDelta {
+	if (full) {
+		sent.clear();
+		for (const x of items) sent.set(x.id, JSON.stringify(x));
+		return items;
+	}
+	const upsert: any[] = [];
+	const seen = new Set<string>();
+	for (const x of items) {
+		seen.add(x.id);
+		const key = JSON.stringify(x);
+		if (sent.get(x.id) !== key) { upsert.push(x); sent.set(x.id, key); }
+	}
+	const remove: string[] = [];
+	for (const id of Array.from(sent.keys())) if (!seen.has(id)) { remove.push(id); sent.delete(id); }
+	return { upsert, remove };
+}
+const unchanged = (d: ListDelta) => !Array.isArray(d) && !d.upsert.length && !d.remove.length;
+
+// Sends an item with the next push even if the plugin's copy did not change.
+function resendItem(kind: 'note' | 'folder', id: string) {
+	sentLists[kind === 'folder' ? 'folders' : 'notes'].delete(id);
+}
+
+const restKey = (data: any) => JSON.stringify({ ...data, folders: 0, notes: 0, icons: 0, trash: data.trash ? 1 : 0 });
+
+// What snapshot() needs to ask Joplin for (the only awaited part).
+async function snapshotInput() {
+	const [s, selected, syncState] = await Promise.all([
+		readSettings(SNAPSHOT_SETTINGS),
 		selectedNoteId(),
 		syncView(),
-		joplin.settings.value('showTrash'),
-		getRecentCount(),
-		joplin.settings.value('showCompletedTodos'),
-		joplin.settings.value('uncompletedTodosOnTop'),
-		joplin.settings.value('showFavorites'),
 	]);
+	return { s, selected, syncState };
+}
+
+// Everything the panel needs. Not `full`: the lists hold only changes.
+// Synchronous: the caller numbers the push before anything else can take
+// changes from the lists, so pushes are numbered in the order they were taken.
+function snapshot(input: { s: Settings; selected: string; syncState: any }, full: boolean) {
+	const { s, selected, syncState } = input;
+	const showTrash = !!s.showTrash;
+	if (!showTrash) { trashSent = false; sentLists.trashFolders.clear(); sentLists.trashNotes.clear(); }
+	const fullTrash = full || !trashSent;
+	if (showTrash) trashSent = true;
 	return {
-		sort,
-		todos: { showCompleted: !!showCompleted, onTop: !!todosOnTop },
-		fontSize,
-		fontFamily,
-		themeVars,
-		showIcons: !!showIcons,
-		showCounts: !!showCounts,
+		sort: sortFrom(s),
+		todos: { showCompleted: !!s.showCompletedTodos, onTop: !!s.uncompletedTodosOnTop },
+		fontSize: fontSizeFrom(s),
+		fontFamily: fontFamilyFrom(s),
+		themeVars: themeVarsFrom(s),
+		showIcons: !!s.showNotebookIcons,
+		showCounts: !!s.showNoteCounts,
 		sync: syncState,
-		folders: Array.from(folders.values()),
+		folders: listDelta(sentLists.folders, Array.from(folders.values()), full),
 		icons: takeUnsentIcons(),
-		notes: Array.from(notes.values()),
-		recent,
+		notes: listDelta(sentLists.notes, Array.from(notes.values()), full),
+		recent: recentCountFrom(s),
 		// null: no Favorites node (turned off, or the map can't be read).
-		favorites: showFavorites && favorites ? favorites : null,
-		trash: showTrash ? { folders: Array.from(trashFolders.values()), notes: Array.from(trashNotes.values()) } : null,
+		favorites: s.showFavorites && favorites ? favorites : null,
+		trash: showTrash ? {
+			folders: listDelta(sentLists.trashFolders, Array.from(trashFolders.values()), fullTrash),
+			notes: listDelta(sentLists.trashNotes, Array.from(trashNotes.values()), fullTrash),
+		} : null,
 		expanded,
 		selected,
 		nav: history.state(),
+		version: 0,
+		base: null as number | null, // null: the lists are whole
 	};
 }
 
 async function pushTree() {
 	if (!panel) return;
-	await joplin.views.panels.postMessage(panel, { name: 'tree', data: await snapshot() });
+	const input = await snapshotInput();
+	// No await from here to postMessage, so pushes leave in version order.
+	const data = snapshot(input, false);
+	const rest = restKey(data);
+	const listsSame = unchanged(data.folders) && unchanged(data.notes) && (!data.trash || (unchanged(data.trash.folders) && unchanged(data.trash.notes)));
+	if (listsSame && !Object.keys(data.icons).length && rest === sentRest) return;
+	sentRest = rest;
+	data.base = treeVersion;
+	data.version = ++treeVersion; // counted even if the post fails: the panel then sees a gap and catches up
+	await joplin.views.panels.postMessage(panel, { name: 'tree', data });
 }
 
 // A note that was just created or moved is not in the cache until the next
@@ -918,11 +1020,15 @@ function isKind(kind: unknown): kind is 'note' | 'folder' {
 
 // The folder with all the folders below it.
 function folderAndDescendants(id: string): string[] {
+	const children = new Map<string, string[]>();
+	for (const f of folders.values()) {
+		const list = children.get(f.parent_id);
+		if (list) list.push(f.id); else children.set(f.parent_id, [f.id]);
+	}
 	const out = [id];
+	const seen = new Set(out);
 	for (let i = 0; i < out.length; i++) {
-		for (const f of folders.values()) {
-			if (f.parent_id === out[i] && !out.includes(f.id)) out.push(f.id);
-		}
+		for (const c of children.get(out[i]) || []) if (!seen.has(c)) { seen.add(c); out.push(c); }
 	}
 	return out;
 }
@@ -943,6 +1049,9 @@ async function renameItem(kind: string, id: unknown, title: unknown): Promise<bo
 		console.warn('tree-panel: rename failed', e);
 		return false;
 	} finally {
+		// The panel showed the new title already: send the item either way,
+		// so a failed rename shows the old title again.
+		if (isKind(kind) && typeof id === 'string') resendItem(kind, id);
 		await pushTree();
 	}
 }
@@ -1284,9 +1393,25 @@ async function deletePermanently(raw: unknown) {
 		}
 		const answer = await joplin.views.dialogs.showMessageBox(`Permanently delete ${what.join(' and ')}?\n\nThis cannot be undone.`);
 		if (answer !== 0) return;
-		for (const { kind, id } of items) {
+		// Like Joplin's Empty trash: the notes first, then the notebooks.
+		// DELETE folders/:id deletes only the live notes inside (Folder.noteIds
+		// leaves trashed ones out), so the trashed notes of a listed notebook,
+		// at any depth, are deleted one by one here, or they would stay in the
+		// Trash without a notebook.
+		const inside = new Set<string>();
+		for (const { id } of folderItems) {
+			inside.add(id);
+			for (let grew = true; grew;) {
+				grew = false;
+				for (const f of trashFolders.values()) if (!inside.has(f.id) && inside.has(f.parent_id)) { inside.add(f.id); grew = true; }
+			}
+		}
+		const noteIds = new Set(noteItems.map(i => i.id));
+		for (const n of trashNotes.values()) if (inside.has(n.parent_id)) noteIds.add(n.id);
+		const targets: ItemRef[] = [...Array.from(noteIds, id => ({ kind: 'note' as const, id })), ...folderItems];
+		for (const { kind, id } of targets) {
 			try {
-				await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id], { permanent: 1 });
+				await joplin.data.delete([kind === 'folder' ? 'folders' : 'notes', id], { permanent: '1' });
 			} catch (e) {
 				console.warn('tree-panel: permanent delete failed', e);
 			}
@@ -1321,8 +1446,8 @@ const FETCH_ATTEMPTS = 3;
 async function applyEvents(): Promise<boolean> {
 	let changed = false;
 
-	// Folders: not covered by the events API, see loadFolders().
-	const foldersChanged = await loadFolders();
+	// Folders: not covered by the events API, see loadFolders() and pollFolders().
+	const foldersChanged = await pollFolders();
 	if (foldersChanged) changed = true;
 	// A notebook trashed or removed elsewhere (or by synchronisation) can leave cached
 	// notes whose parent is gone; the tree would show them at the top level.
@@ -1346,6 +1471,8 @@ async function applyEvents(): Promise<boolean> {
 		const r: any = await joplin.data.get(['events'], { cursor: eventCursor, fields: EVENT_FIELDS });
 		for (const e of r.items) {
 			if (e.item_type !== 1) continue;
+			// May come with notebook changes the light check can't see.
+			if (e.type === 3 || e.source === ITEM_CHANGE_SOURCE_SYNC) requestFolderCheck();
 			if (!pendingNotes.has(e.item_id)) pendingNotes.set(e.item_id, 0);
 			if (isLocalEvent(e)) { local = true; localNotes.add(e.item_id); }
 		}
@@ -1359,8 +1486,9 @@ async function applyEvents(): Promise<boolean> {
 		return changed;
 	}
 
-	const sortField = (await resolveSort()).field;
-	const watchUpdated = (await getRecentCount()) !== 0;
+	const s = await readSettings(['sortMode', 'showRecent', 'recentCount']);
+	const sortField = sortFrom(s).field;
+	const watchUpdated = recentCountFrom(s) !== 0;
 
 	if (pendingNotes.size > 50) {
 		const before = new Set(notes.keys());
@@ -1695,10 +1823,14 @@ joplin.plugins.register({
 		await joplin.views.panels.onMessage(panel, async (msg: any) => {
 			switch (msg.name) {
 			case 'getTree': {
+				// The whole tree. `cached`: the panel lost a push and catches up; the
+				// cache is current, no need to load everything again.
+				if (!msg.cached) await exclusive(loadAll);
 				// A (re)loaded panel has no icons yet: send all of them.
-				await exclusive(loadAll);
 				unsentIcons = new Set(icons.keys());
-				const data = await snapshot();
+				const data = snapshot(await snapshotInput(), true);
+				sentRest = restKey(data);
+				data.version = ++treeVersion;
 				syncSent = JSON.stringify(data.sync);
 				return data;
 			}
@@ -1801,7 +1933,9 @@ joplin.plugins.register({
 				if (!query) return [];
 				const ids: string[] = [];
 				try {
-					for (let page = 1; ids.length < 5000; page++) {
+					// Joplin runs the whole search again for each page of 100
+					// (collectionToPaginatedResults), so the pages are capped.
+					for (let page = 1; ids.length < SEARCH_MAX; page++) {
 						const r = await joplin.data.get(['search'], { query, type: 'note', fields: ['id'], page, limit: 100 });
 						for (const item of r.items) ids.push(item.id);
 						if (!r.has_more) break;
@@ -1887,7 +2021,7 @@ joplin.plugins.register({
 		await joplin.settings.onChange(async (event: { keys: string[] }) => {
 			if (!panel) return;
 			if (event.keys.includes('fontSize')) {
-				await joplin.views.panels.postMessage(panel, { name: 'fontSize', value: await getFontSize() });
+				await joplin.views.panels.postMessage(panel, { name: 'fontSize', value: fontSizeFrom(await readSettings(['fontSize'])) });
 			}
 			if (event.keys.includes('showNoteCounts')) {
 				await joplin.views.panels.postMessage(panel, { name: 'showCounts', value: !!(await joplin.settings.value('showNoteCounts')) });
@@ -1933,6 +2067,7 @@ joplin.plugins.register({
 		await joplin.workspace.onSyncComplete(async (event: { withErrors: boolean }) => {
 			sync.syncing = false;
 			sync.settleUntil = Date.now() + SYNC_SETTLE_MS;
+			requestFolderCheck(); // notebooks it pulled keep their own times
 			sync.error = !!event.withErrors;
 			if (!sync.error) {
 				sync.pending = false;

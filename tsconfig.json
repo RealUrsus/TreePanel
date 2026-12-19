@@ -9,5 +9,6 @@
 			"api": ["./api"],
 			"api/*": ["./api/*"]
 		}
-	}
+	},
+	"exclude": ["node_modules", "dist", "publish", "joplin-dev"]
 }
