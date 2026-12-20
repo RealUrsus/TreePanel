@@ -2,7 +2,7 @@
 	const T = window.TreePanelLogic;
 	const app = document.getElementById('app');
 
-	let state = { folders: [], notes: [], expanded: [], selected: '', nav: { back: false, forward: false }, sort: { mode: 'name-asc', field: 'name', desc: false }, todos: { showCompleted: true, onTop: true } };
+	let state = { folders: [], notes: [], expanded: [], selected: '', nav: { back: false, forward: false }, sort: { mode: 'name-asc', field: 'name', desc: false, folders: 'name-asc' }, todos: { showCompleted: true, onTop: true } };
 	const SORT_OPTIONS = [
 		['name-asc', 'Title (A to Z)'],
 		['name-desc', 'Title (Z to A)'],
@@ -10,6 +10,12 @@
 		['updated-asc', 'Modified time (old to new)'],
 		['created-desc', 'Created time (new to old)'],
 		['created-asc', 'Created time (old to new)'],
+	];
+	// Notebooks have their own sort: [mode, label, tooltip].
+	const FOLDER_SORT_OPTIONS = [
+		['name-asc', 'Title (A to Z)', ''],
+		['name-desc', 'Title (Z to A)', ''],
+		['active-desc', 'Recently active', 'Notebooks with the most recently modified notes first (notes in sub-notebooks count too). Notebooks without notes go last.'],
 	];
 	let query = '';
 	let results = null; // ordered note ids from the search box, or null when search is off
@@ -70,6 +76,25 @@
 	let cursor = null;
 	// A favorite row is kept apart from its target's other rows: different actions.
 	const keyOf = it => (it.favRoot ? 'fav:' : '') + it.kind + ':' + it.id;
+	// ---- Tags view state. The panel shows notebooks (the tree) or tags, when
+	// Tags view is enabled (state.tagsView). The view is the panel's own after
+	// its first load; the plugin saves it. Each view keeps its own filter text.
+	let viewMode = 'notebooks';
+	let tagsEnabledBefore = false;
+	let savedQuery = ''; // the filter text of the view not shown
+	let tagEntries = []; // T.tagList(): [{ tag, notes }] in title order
+	let tagEntryById = new Map();
+	let tagById = new Map(); // every tag from the plugin, shown or not
+	let selectedTag = ''; // highlighted tag (plain click or arrows)
+	// Combined search: tags chosen with Ctrl/Cmd+click or Shift+click, in the
+	// order chosen. From 2 of them a result list shows at the top.
+	let tagPick = [];
+	let pickMode = 'and'; // 'and' | 'or'
+	let tagAnchor = ''; // where a Shift+click range of tags starts
+	let pendingTagReveal = ''; // a new tag to scroll to once it is drawn
+	const tagKey = id => 'tag:' + id; // a tag's key in `expanded`
+	const tagMode = () => viewMode === 'tags' && !!(state.tagsView && state.tagsView.enabled);
+	const showEmptyTags = () => !state.tagsView || state.tagsView.showEmpty !== false;
 	// What a multiselection may hold together: never trashed, favorite and other rows mixed.
 	const groupOf = it => (it.trash ? 'trash' : it.favRoot ? 'fav' : 'live');
 	function followNoteFolder(noteId) {
@@ -87,6 +112,9 @@
 		forward: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		newNote: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M7 3H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.2 2.8a1.2 1.2 0 0 1 1.7 1.7L8 10.4l-2.2.5.5-2.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		newTodo: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 8.2l1.8 1.8 3.3-3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		notebooks: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+		newTag: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 3v3.2a1 1 0 0 0 .3.7l5 5a1 1 0 0 0 1.4 0l1.3-1.3M2 3a1 1 0 0 1 1-1h3.2a1 1 0 0 1 .7.3l3.3 3.3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4.7" cy="4.7" r=".9" fill="currentColor"/><path d="M12.3 8.5v5M9.8 11h5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+		emptyTags: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 3.5v3.6a1 1 0 0 0 .3.7l5.4 5.4a1 1 0 0 0 1.4 0l3.6-3.6a1 1 0 0 0 0-1.4L7.8 2.8a1 1 0 0 0-.7-.3H3.5a1 1 0 0 0-1 1z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" stroke-dasharray="1.6 1.4"/><circle cx="5.3" cy="5.3" r="1" fill="currentColor"/></svg>',
 		newFolder: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM8 7v4M6 9h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		collapse: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 3l4 3 4-3M4 13l4-3 4 3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		expand: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 6l4-3 4 3M4 10l4 3 4-3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -150,8 +178,10 @@
 		const next = Math.min(28, Math.max(9, fontSize + (e.deltaY < 0 ? 1 : -1)));
 		if (next === fontSize) return;
 		applyFontSize(next);
+		const keep = d => { d.fontSize = next; };
+		hold('fontSize', keep);
 		clearTimeout(wheelTimer);
-		wheelTimer = setTimeout(() => send({ name: 'setFontSize', value: fontSize }), 250);
+		wheelTimer = setTimeout(() => hold('fontSize', keep, send({ name: 'setFontSize', value: next })), 250);
 	}, { passive: false });
 
 	// Applies the color variables the plugin sends for the chosen theme.
@@ -169,6 +199,23 @@
 	}
 
 	const send = msg => webviewApi.postMessage(msg);
+
+	// Settings changed here ahead of the plugin (zoom, to-do options, empty
+	// tags): a push built before the plugin saved the change would put the old
+	// value back. Each change is laid over the pushes until a moment after the
+	// plugin answered it (`sent`); without `sent`, until it is held again.
+	const HOLD_GRACE = 1000;
+	const held = new Map(); // name -> { apply(data), until }
+	function hold(name, apply, sent) {
+		const entry = { apply, until: Infinity };
+		held.set(name, entry);
+		const release = () => { entry.until = Date.now() + HOLD_GRACE; };
+		if (sent) Promise.resolve(sent).then(release, release);
+	}
+	function applyHeld(data) {
+		const now = Date.now();
+		held.forEach((h, name) => { if (h.until < now) held.delete(name); else h.apply(data); });
+	}
 	const persistExpanded = () => send({ name: 'setExpanded', expanded: Array.from(expanded) });
 
 	function el(tag, cls, html) {
@@ -267,6 +314,13 @@
 		}
 	});
 
+	// Notebooks / Tags toggle: one button, first on the toolbar, shown when Tags
+	// view is enabled. Like Joplin's Markdown / Rich Text toggle, its icon is the
+	// view shown (folder or tag); a click shows the other one.
+	const viewSwitch = iconButton('', ICON.notebooks, () => setView(tagMode() ? 'notebooks' : 'tags'));
+	viewSwitch.classList.add('ot-viewswitch');
+	viewSwitch.style.display = 'none';
+	header.appendChild(viewSwitch);
 	const backBtn = iconButton('Back', ICON.back, () => send({ name: 'navBack' }));
 	const fwdBtn = iconButton('Forward', ICON.forward, () => send({ name: 'navForward' }));
 	header.appendChild(backBtn);
@@ -275,21 +329,47 @@
 		backBtn.disabled = !state.nav.back;
 		fwdBtn.disabled = !state.nav.forward;
 	}
-	header.appendChild(iconButton('New note', ICON.newNote, () => send({ name: 'newNote' })));
-	header.appendChild(iconButton('New to-do', ICON.newTodo, () => send({ name: 'newNote', todo: true })));
-	header.appendChild(iconButton('New notebook', ICON.newFolder, () => send({ name: 'newFolder' })));
+	const newButtons = [
+		iconButton('New note', ICON.newNote, () => send({ name: 'newNote' })),
+		iconButton('New to-do', ICON.newTodo, () => send({ name: 'newNote', todo: true })),
+		iconButton('New notebook', ICON.newFolder, () => send({ name: 'newFolder' })),
+	];
+	newButtons.forEach(b => header.appendChild(b));
+	// Tags view: New tag (makes "Untitled tag" in the tree and opens its name
+	// box) and the empty-tags switch, in place of the three above.
+	const newTagBtn = iconButton('New tag', ICON.newTag, newTag);
+	const emptyTagsBtn = iconButton('Hide empty tags', ICON.emptyTags, () => {
+		const value = !showEmptyTags();
+		state.tagsView = Object.assign({}, state.tagsView, { showEmpty: value });
+		hold('showEmptyTags', d => { if (d.tagsView) d.tagsView = Object.assign({}, d.tagsView, { showEmpty: value }); },
+			send({ name: 'setShowEmptyTags', value }));
+		renderToolbar();
+		rebuild();
+		render();
+	});
+	header.appendChild(newTagBtn);
+	header.appendChild(emptyTagsBtn);
 	const sortBtn = iconButton('Change sort order', ICON.sort, e => {
 		e.stopPropagation();
 		toggleSortMenu();
 	});
 	header.appendChild(sortBtn);
 	// "All" means every node: notebooks, Recent, the Trash and its notebooks.
+	// In Tags view both act on the tags only; in Notebooks view the tags keep theirs.
+	const isTagKey = k => k.startsWith('tag:');
 	header.appendChild(iconButton('Collapse all', ICON.collapse, () => {
-		expanded.clear();
+		const tags = tagMode();
+		for (const k of Array.from(expanded)) if (isTagKey(k) === tags) expanded.delete(k);
 		persistExpanded();
 		render();
 	}));
 	header.appendChild(iconButton('Expand all', ICON.expand, () => {
+		if (tagMode()) {
+			tagEntries.forEach(e => { if (e.notes.length) expanded.add(tagKey(e.tag.id)); });
+			persistExpanded();
+			render();
+			return;
+		}
 		state.folders.forEach(f => expanded.add(f.id));
 		if (state.recent) expanded.add(RECENT_ID);
 		if (state.favorites) {
@@ -387,23 +467,31 @@
 	const menu = el('div', 'ot-menu');
 	menu.style.display = 'none';
 	document.body.appendChild(menu);
+	// Two groups with one choice each (radio marks), NOTEBOOKS and NOTES, then
+	// the to-do options (check boxes).
 	function toggleSortMenu() {
 		if (menu.style.display !== 'none') { menu.style.display = 'none'; return; }
 		menu.textContent = '';
-		for (const [mode, label] of SORT_OPTIONS) {
-			const item = el('div', 'ot-menuitem' + (mode === state.sort.mode ? ' ot-checked' : ''));
-			item.textContent = label;
-			item.addEventListener('click', () => {
-				menu.style.display = 'none';
-				send({ name: 'setSort', mode });
-			});
-			menu.appendChild(item);
-		}
+		const group = (heading, options, current, message) => {
+			menu.appendChild(el('div', 'ot-menuhead', heading));
+			for (const [mode, label, tip] of options) {
+				const item = el('div', 'ot-menuitem ot-radio' + (mode === current ? ' ot-checked' : ''));
+				item.textContent = label;
+				if (tip) item.title = tip;
+				item.addEventListener('click', () => {
+					menu.style.display = 'none';
+					if (mode !== current) send({ name: message, mode });
+				});
+				menu.appendChild(item);
+			}
+			menu.appendChild(el('div', 'ot-ctxsep'));
+		};
+		if (!tagMode()) group('Notebooks', FOLDER_SORT_OPTIONS, folderSortMode(), 'setFolderSort');
+		group('Notes', SORT_OPTIONS, state.sort.mode, 'setSort');
 		// Joplin's two to-do options, as in its View menu. Applied at once here;
 		// the plugin saves them and sends the tree again.
-		menu.appendChild(el('div', 'ot-ctxsep'));
 		for (const [key, label] of [['showCompleted', 'Show completed to-dos'], ['onTop', 'Uncompleted to-dos on top']]) {
-			const item = el('div', 'ot-menuitem' + (state.todos[key] ? ' ot-checked' : ''));
+			const item = el('div', 'ot-menuitem ot-check' + (state.todos[key] ? ' ot-checked' : ''));
 			item.textContent = label;
 			item.addEventListener('click', () => {
 				menu.style.display = 'none';
@@ -411,13 +499,23 @@
 				state.todos = Object.assign({}, state.todos, { [key]: value });
 				rebuild();
 				render();
-				send({ name: 'setTodoOption', key, value });
+				hold('todos.' + key, d => { d.todos = Object.assign({}, d.todos, { [key]: value }); },
+					send({ name: 'setTodoOption', key, value }));
 			});
 			menu.appendChild(item);
 		}
 		menu.style.display = 'block';
 	}
 	document.addEventListener('click', () => { menu.style.display = 'none'; });
+
+	const folderSortMode = () => (state.sort && state.sort.folders) || 'name-asc';
+	const optionLabel = (options, mode) => { const o = options.find(x => x[0] === mode); return o ? o[1] : ''; };
+	// The sort button names both choices once notebooks are not on the default.
+	function renderSortTitle() {
+		const folders = folderSortMode();
+		sortBtn.title = folders === 'name-asc' ? 'Change sort order'
+			: 'Notebooks: ' + optionLabel(FOLDER_SORT_OPTIONS, folders) + ' · Notes: ' + optionLabel(SORT_OPTIONS, state.sort.mode);
+	}
 
 	// ---- right-click menu, rename and delete -----------------------------
 	const ctx = el('div', 'ot-menu ot-ctxmenu');
@@ -453,6 +551,14 @@
 		closeContextMenu();
 		if (row) row.classList.add('ot-ctxtarget'); // shows which item the menu acts on
 		const add = menuAdder();
+		if (item.kind === 'tag') {
+			// Rename is Joplin's own prompt (a new tag is named in the tree, see
+			// newTag); Delete removes the tag from every note (asks first).
+			add(ICON.rename, 'Rename…', '', () => send({ name: 'renameTag', id: item.id }));
+			add(ICON.trash, 'Delete…', 'ot-danger', () => send({ name: 'deleteTag', id: item.id }));
+			placeMenu(x, y);
+			return;
+		}
 		if (item.kind === 'trash') {
 			add(ICON.trash, 'Empty trash…', 'ot-danger', () => send({ name: 'emptyTrash' }));
 			placeMenu(x, y);
@@ -505,7 +611,7 @@
 				add(ICON.duplicate, 'Duplicate', '', () => send({ name: 'duplicateNotes', ids: [item.id] }));
 				add(ICON.switchType, data && data.is_todo ? 'Switch to note' : 'Switch to to-do', '', () => send({ name: 'toggleNoteType', ids: [item.id] }));
 			}
-			if (!encrypted) add(ICON.tag, 'Edit tags…', '', () => send({ name: 'setTags', ids: [item.id] }));
+			if (!encrypted) add(ICON.tag, 'Tags', '', () => openTags([item.id]));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, [item.id]);
 			if (!encrypted) add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'note', [item.id], () => showContextMenu(x, y, item, row)));
@@ -590,7 +696,7 @@
 				add(ICON.duplicate, 'Duplicate ' + notes(plainNotes.length), '', () => send({ name: 'duplicateNotes', ids: plainNotes }));
 				add(ICON.switchType, 'Switch between note and to-do', '', () => send({ name: 'toggleNoteType', ids: plainNotes }));
 			}
-			if (plainNotes.length) add(ICON.tag, plainNotes.length === 1 ? 'Edit tags…' : 'Edit tags of ' + plainNotes.length + ' notes…', '', () => send({ name: 'setTags', ids: plainNotes }));
+			if (plainNotes.length) add(ICON.tag, plainNotes.length === 1 ? 'Tags' : 'Tags of ' + plainNotes.length + ' notes', '', () => openTags(plainNotes));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, noteIds);
 		}
@@ -684,12 +790,183 @@
 		input.focus({ preventScroll: true });
 	}
 
+	// ---- Tags box -------------------------------------------------------------
+	// Right-click > Tags. While Tags view is enabled it is the panel's own box:
+	// a filter field over a scrolling list of every tag with check boxes, empty
+	// tags included (Joplin's box only offers tags some note has already, so a
+	// tag made with New tag could not be picked there). Ticked = the note has it;
+	// with several notes, half-ticked = some of them have it. Tags the notes have
+	// are listed first, then the rest, by name (the order is fixed when the box
+	// opens, so rows don't jump while ticking). A typed name no tag has offers
+	// "Create tag". Enter: the highlighted row (↑/↓), else the tag of that exact
+	// name or a new one, else (empty field) saves, like OK. Escape cancels.
+	// Otherwise (Tags view off) it is Joplin's own box (setTags), as before.
+	// One box at a time: a second Tags while the first is loading or open does
+	// nothing (two boxes would both act on every key).
+	let tagsBoxOpen = false;
+	function openTags(noteIds) {
+		if (!(state.tagsView && state.tagsView.enabled)) { send({ name: 'setTags', ids: noteIds }); return; }
+		if (tagsBoxOpen) return;
+		tagsBoxOpen = true;
+		send({ name: 'noteTags', ids: noteIds }).then(res => {
+			if (!res || !Array.isArray(res.tags)) { tagsBoxOpen = false; send({ name: 'setTags', ids: noteIds }); return; }
+			// The plugin counts only the notes it can tag (live, decrypted).
+			const total = typeof res.notes === 'number' ? res.notes : noteIds.length;
+			if (!total) { tagsBoxOpen = false; return; } // none left to tag (trashed meanwhile)
+			const counts = res.counts || {};
+			const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+			const initial = new Map(); // id -> 'all' | 'some' | 'none'
+			for (const t of res.tags) {
+				const n = counts[t.id] || 0;
+				initial.set(t.id, n >= total ? 'all' : n > 0 ? 'some' : 'none');
+			}
+			const byName = (a, b) => collator.compare(a.title, b.title);
+			const rows = res.tags.filter(t => initial.get(t.id) !== 'none').sort(byName)
+				.concat(res.tags.filter(t => initial.get(t.id) === 'none').sort(byName))
+				.map(t => ({ id: t.id, title: t.title, state: initial.get(t.id), first: initial.get(t.id) }));
+			const created = []; // typed new tags: { title, state }
+
+			const modal = el('div', 'ot-modal');
+			const dialog = el('div', 'ot-dialog ot-tagsbox');
+			dialog.appendChild(el('div', 'ot-dialog-title', total > 1 ? 'Tags of ' + total + ' notes' : 'Tags'));
+			const input = el('input', 'ot-dialog-input');
+			input.type = 'text';
+			input.placeholder = 'Filter tags, or type a new one…';
+			const summary = el('div', 'ot-boxsummary');
+			const list = el('div', 'ot-dialog-list ot-checklist');
+			const buttons = el('div', 'ot-dialog-buttons');
+			const cancelBtn = el('button', 'ot-dialog-btn', 'Cancel');
+			const okBtn = el('button', 'ot-dialog-btn ot-primary', 'OK');
+			buttons.appendChild(cancelBtn);
+			buttons.appendChild(okBtn);
+			[input, summary, list, buttons].forEach(n => dialog.appendChild(n));
+			modal.appendChild(dialog);
+			document.body.appendChild(modal);
+
+			let shown = []; // { row } or { create: title }
+			let active = -1;
+			const close = () => { tagsBoxOpen = false; document.removeEventListener('keydown', onKey, true); modal.remove(); };
+			const save = () => {
+				close();
+				const add = rows.filter(r => r.state === 'all' && r.first !== 'all').map(r => ({ id: r.id }))
+					.concat(created.filter(c => c.state === 'all').map(c => ({ title: c.title })));
+				const remove = rows.filter(r => r.state === 'none' && r.first !== 'none').map(r => r.id);
+				if (add.length || remove.length) send({ name: 'saveNoteTags', ids: noteIds, add, remove });
+			};
+			// A click cycles: unticked <-> ticked; a half-ticked tag goes ticked,
+			// unticked, then back to half-ticked (left as it is).
+			const cycle = r => {
+				if (r.first === 'some') r.state = r.state === 'some' ? 'all' : r.state === 'all' ? 'none' : 'some';
+				else r.state = r.state === 'all' ? 'none' : 'all';
+			};
+			const exact = title => {
+				const q = title.toLowerCase();
+				return rows.find(r => r.title.toLowerCase() === q) || created.find(c => c.title.toLowerCase() === q);
+			};
+			const drawSummary = () => {
+				const on = rows.filter(r => r.state === 'all').length + created.filter(c => c.state === 'all').length;
+				const some = rows.filter(r => r.state === 'some').length;
+				summary.textContent = plural(rows.length + created.length, 'tag') + ' · ' + on + ' ticked' + (some ? ' · ' + some + ' on some notes' : '');
+			};
+			const checkRow = (item, i) => {
+				const row = el('label', 'ot-tagcheck' + (i === active ? ' ot-active' : '') + (item.id ? '' : ' ot-newtag'));
+				const box = document.createElement('input');
+				box.type = 'checkbox';
+				box.checked = item.state === 'all';
+				box.indeterminate = item.state === 'some';
+				box.tabIndex = -1;
+				row.appendChild(box);
+				const label = el('span', 'ot-checklabel');
+				label.textContent = item.title;
+				row.appendChild(label);
+				if (!item.id) row.appendChild(el('span', 'ot-checknote', 'new'));
+				row.addEventListener('mousedown', e => e.preventDefault()); // keeps the focus in the field
+				row.addEventListener('click', e => { e.preventDefault(); toggle(item); });
+				return row;
+			};
+			const draw = () => {
+				const typed = input.value.trim();
+				const q = typed.toLowerCase();
+				shown = [];
+				if (typed && !exact(typed)) shown.push({ create: typed });
+				for (const c of created) if (!q || c.title.toLowerCase().includes(q)) shown.push({ item: c });
+				let split = -1; // the divider between the notes' tags and the rest
+				rows.forEach(r => {
+					if (q && !r.title.toLowerCase().includes(q)) return;
+					if (split < 0 && r.first === 'none' && shown.some(s => s.item && s.item.first && s.item.first !== 'none')) split = shown.length;
+					shown.push({ item: r });
+				});
+				if (active >= shown.length) active = shown.length - 1;
+				list.textContent = '';
+				if (!shown.length) list.appendChild(el('div', 'ot-empty', rows.length ? 'No matching tags' : 'No tags yet'));
+				shown.forEach((s, i) => {
+					if (i === split) list.appendChild(el('div', 'ot-checksep'));
+					if (s.create) {
+						const row = el('div', 'ot-tagcheck ot-create' + (i === active ? ' ot-active' : ''));
+						row.appendChild(el('span', 'ot-createplus', '+'));
+						const label = el('span', 'ot-checklabel');
+						label.textContent = 'Create tag "' + s.create + '"';
+						row.appendChild(label);
+						row.addEventListener('mousedown', e => e.preventDefault());
+						row.addEventListener('click', () => create(s.create));
+						list.appendChild(row);
+					} else list.appendChild(checkRow(s.item, i));
+				});
+				drawSummary();
+			};
+			const toggle = item => {
+				if (item.id) cycle(item);
+				else item.state = item.state === 'all' ? 'none' : 'all';
+				draw();
+				input.focus();
+			};
+			const create = title => {
+				if (!exact(title)) created.push({ title, state: 'all' });
+				input.value = '';
+				active = -1;
+				draw();
+				input.focus();
+			};
+			const highlight = () => {
+				const nodes = [...list.querySelectorAll('.ot-tagcheck')];
+				nodes.forEach((c, i) => c.classList.toggle('ot-active', i === active));
+				const a = nodes[active];
+				if (a && a.scrollIntoView) a.scrollIntoView({ block: 'nearest' });
+			};
+			function onKey(e) {
+				if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+				else if (e.key === 'Enter') {
+					e.preventDefault();
+					const typed = input.value.trim();
+					const s = shown[active];
+					if (s) { if (s.create) create(s.create); else toggle(s.item); }
+					else if (typed) {
+						const same = exact(typed);
+						if (same) { toggle(same); input.value = ''; draw(); } else create(typed);
+					} else save();
+				} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+					e.preventDefault();
+					if (!shown.length) return;
+					active = e.key === 'ArrowDown' ? Math.min(shown.length - 1, active + 1) : Math.max(0, active - 1);
+					highlight();
+				}
+			}
+			document.addEventListener('keydown', onKey, true);
+			modal.addEventListener('mousedown', e => { if (e.target === modal) close(); });
+			cancelBtn.addEventListener('click', close);
+			okBtn.addEventListener('click', save);
+			input.addEventListener('input', () => { active = -1; draw(); });
+			draw();
+			input.focus({ preventScroll: true });
+		}).catch(() => { tagsBoxOpen = false; send({ name: 'setTags', ids: noteIds }); });
+	}
+
 	document.addEventListener('click', closeContextMenu);
 	document.addEventListener('contextmenu', e => { if (!e.target.closest || !e.target.closest('[data-kind]')) closeContextMenu(); });
 	document.addEventListener('keydown', e => {
 		if (e.key !== 'Escape') return;
 		if (ctx.style.display !== 'none') closeContextMenu();
-		else if (!(e.target && e.target.tagName === 'INPUT')) clearMulti();
+		else if (!(e.target && e.target.tagName === 'INPUT')) { clearMulti(); clearPick(true); }
 	});
 	window.addEventListener('blur', closeContextMenu);
 	window.addEventListener('resize', closeContextMenu);
@@ -703,7 +980,8 @@
 		if (item.recent) row.dataset.recent = '1';
 		if (item.fav) row.dataset.fav = '1';
 		if (item.favRoot) row.dataset.favroot = '1';
-		row.draggable = !item.trash && item.kind !== 'trash'; // see "drag and drop"
+		if (item.tag) row.dataset.tag = item.tag; // the tag (or result group) a note row sits under
+		row.draggable = !item.trash && item.kind !== 'trash' && item.kind !== 'tag'; // see "drag and drop"
 	}
 
 	// Replaces the item's label with a text box. Enter or leaving the box saves,
@@ -721,18 +999,19 @@
 		const input = document.createElement('input');
 		input.type = 'text';
 		input.className = 'ot-rename';
-		input.value = item.title || '';
+		input.value = item.typed || item.title || ''; // typed: a refused name, shown again to correct
 		label.textContent = '';
 		label.appendChild(input);
 		input.focus({ preventScroll: true });
 		input.select();
 
 		let finished = false;
-		const finish = save => {
+		const finish = (save, blur) => {
 			if (finished) return;
 			finished = true;
 			const title = input.value.trim();
 			editing = '';
+			if (item.kind === 'tag') { finishTagRename(item, save && !(blur && title === item.typed) ? title : ''); return; }
 			if (save && title && title !== item.title) {
 				// Show the new name at once; the plugin confirms it right after.
 				const target = itemData({ kind: item.kind, id: item.id });
@@ -747,8 +1026,39 @@
 			if (e.key === 'Enter') finish(true);
 			else if (e.key === 'Escape') finish(false);
 		});
-		input.addEventListener('blur', () => finish(true));
+		input.addEventListener('blur', () => finish(true, true));
 		['click', 'mousedown', 'dblclick', 'contextmenu'].forEach(t => input.addEventListener(t, e => e.stopPropagation()));
+	}
+
+	// The end of a tag rename in the tree. `title`: the name typed ('' = Escape).
+	// The tag New tag made and left with its untitled name (Escape, an empty
+	// box, Enter or the focus leaving without a change) is deleted at once, like
+	// an abandoned new note. Joplin checks the name (no case-insensitive
+	// duplicates): when it refuses a new tag's name, the box opens again with
+	// the name typed, so it can be corrected (leaving that box with the refused
+	// name still in it gives up: deleted too); an existing tag keeps its old name.
+	function finishTagRename(item, title) {
+		const isNew = state.newTag === item.id;
+		if (!title || title === item.title) {
+			if (isNew) leaveNewTag('');
+			render();
+			return;
+		}
+		const tag = tagById.get(item.id);
+		if (tag) tag.title = title; // shown at once; the plugin confirms it
+		rebuild();
+		render();
+		send({ name: 'renameTag', id: item.id, title }).then(ok => {
+			if (ok === true) {
+				if (state.newTag === item.id) state.newTag = '';
+				return;
+			}
+			const back = tagById.get(item.id);
+			if (back && back.title === title) back.title = item.title;
+			rebuild();
+			render();
+			if (isNew && state.newTag === item.id) startRename({ kind: 'tag', id: item.id, title: item.title, typed: title }, rowFor({ kind: 'tag', id: item.id }));
+		}).catch(() => {});
 	}
 
 	// ---- drag and drop ----------------------------------------------------
@@ -814,6 +1124,7 @@
 	function dropTargetFor(e) {
 		const t = e.target;
 		if (!t || !t.closest) return null;
+		if (tagMode()) return null; // Tags view: no drops (notes are never dropped on tags)
 		if (t.closest('.ot-header')) return { id: '' };
 		if (!list.contains(t) || results) return null;
 		const row = t.closest('.ot-row');
@@ -933,8 +1244,8 @@
 
 	// ---- rendering ------------------------------------------------------
 	// Fills a label, highlighting the part that matches the title filter.
-	function fillLabel(span, text) {
-		const q = query.trim().toLowerCase();
+	function fillLabel(span, text, filterText) {
+		const q = (filterText === undefined ? query : filterText).trim().toLowerCase();
 		const i = q ? text.toLowerCase().indexOf(q) : -1;
 		if (i < 0) { span.textContent = text; return; }
 		span.appendChild(document.createTextNode(text.slice(0, i)));
@@ -945,7 +1256,8 @@
 	}
 
 	// `fav`: { root } for a row in the Favorites section (root: the favorite itself).
-	function noteRow(note, inTrash, inRecent, fav) {
+	// `tag`: in Tags view, the tag (or result group) the row sits under.
+	function noteRow(note, inTrash, inRecent, fav, tag) {
 		const row = el('div', 'ot-row ot-note' + (note.id === state.selected ? ' ot-selected' : ''));
 		row.dataset.id = note.id;
 		const text = el('span', 'ot-label');
@@ -954,12 +1266,12 @@
 		} else {
 			let label = note.title || 'Untitled';
 			if (note.is_todo) label = (note.todo_completed ? '☑ ' : '☐ ') + label;
-			fillLabel(text, label);
+			fillLabel(text, label, tag ? '' : undefined); // "Filter tags…" matches tag names only
 			if (note.is_todo && note.todo_completed) text.classList.add('ot-done');
 		}
 		row.appendChild(el('span', 'ot-chevron ot-spacer'));
 		row.appendChild(text);
-		markRow(row, { kind: 'note', id: note.id, trash: inTrash, recent: inRecent, fav: !!fav, favRoot: !!(fav && fav.root) });
+		markRow(row, { kind: 'note', id: note.id, trash: inTrash, recent: inRecent, fav: !!fav, favRoot: !!(fav && fav.root), tag });
 		return row;
 	}
 
@@ -1149,6 +1461,195 @@
 		return item;
 	}
 
+	// ---- Tags view rendering ----------------------------------------------
+	// A tag row looks like a notebook row: chevron, tag icon, title, count. A
+	// tag with no note shown is faded, with no chevron and no count. Its notes
+	// carry data-tag, so one note can have a row under each of its tags.
+	function tagItem(entry) {
+		const id = entry.tag.id;
+		const n = entry.notes.length;
+		const isOpen = n > 0 && expanded.has(tagKey(id));
+		const item = el('div', 'ot-item');
+		const row = el('div', 'ot-row ot-folder ot-tag' + (isOpen ? ' ot-open' : '') + (n ? '' : ' ot-emptytag'));
+		row.dataset.id = id;
+		row.appendChild(el('span', 'ot-chevron' + (n ? '' : ' ot-spacer'), n ? ICON.chevron : ''));
+		row.appendChild(el('span', 'ot-foldericon ot-tagicon', ICON.tag));
+		const text = el('span', 'ot-label');
+		fillLabel(text, entry.tag.title || 'Untitled');
+		row.appendChild(text);
+		if (n && showCounts) row.appendChild(el('span', 'ot-count', String(n)));
+		markRow(row, { kind: 'tag', id });
+		item.appendChild(row);
+		if (isOpen) {
+			const children = el('div', 'ot-children');
+			entry.notes.forEach(note => children.appendChild(noteRow(note, false, false, undefined, id)));
+			item.appendChild(children);
+		}
+		return item;
+	}
+
+	// Combined search, at the top: the chips strip (chosen tags, AND / OR,
+	// count of distinct notes), then the result groups: AND one group named
+	// "x and y", OR one group per tag. Result rows sit under 'res:<group>'.
+	function combinedItem(c) {
+		const box = el('div', 'ot-combined');
+		const strip = el('div', 'ot-tagchips');
+		for (const t of c.tags) {
+			const chip = el('span', 'ot-chip');
+			chip.appendChild(el('span', 'ot-chiplabel'));
+			chip.firstChild.textContent = t.title || 'Untitled';
+			const x = el('button', 'ot-chipx', ICON.close);
+			x.title = 'Remove from the search';
+			x.addEventListener('click', e => { e.stopPropagation(); togglePick(t.id); });
+			chip.appendChild(x);
+			strip.appendChild(chip);
+		}
+		const mode = el('button', 'ot-chipmode', pickMode === 'and' ? 'AND' : 'OR');
+		mode.title = pickMode === 'and' ? 'Notes with all of these tags. Click for notes with any of them.' : 'Notes with any of these tags. Click for notes with all of them.';
+		mode.addEventListener('click', e => { e.stopPropagation(); pickMode = pickMode === 'and' ? 'or' : 'and'; render(); });
+		strip.appendChild(mode);
+		strip.appendChild(el('span', 'ot-chipcount', plural(c.count, 'note')));
+		box.appendChild(strip);
+		for (const g of c.groups) {
+			const group = el('div', 'ot-item ot-taggroup');
+			const head = el('div', 'ot-grouphead');
+			head.textContent = g.tags.map(t => t.title || 'Untitled').join(' and ');
+			group.appendChild(head);
+			const children = el('div', 'ot-children');
+			const key = 'res:' + (pickMode === 'and' ? 'and' : g.tags[0].id);
+			g.notes.forEach(note => children.appendChild(noteRow(note, false, false, undefined, key)));
+			if (!g.notes.length) children.appendChild(el('div', 'ot-empty', 'No notes'));
+			group.appendChild(children);
+			box.appendChild(group);
+		}
+		return box;
+	}
+
+	function renderTags(wrap) {
+		if (!state.tags) { wrap.appendChild(el('div', 'ot-empty', 'Loading tags…')); return; }
+		if (tagPick.length >= 2) wrap.appendChild(combinedItem(T.combineTags(tagEntries, tagPick, pickMode)));
+		const shown = T.filterTags(tagEntries, query);
+		shown.forEach(e => wrap.appendChild(tagItem(e)));
+		if (!shown.length) wrap.appendChild(el('div', 'ot-empty', query.trim() ? 'No matching tags' : 'No tags yet'));
+	}
+
+	// Switches between Notebooks and Tags view. Each keeps its own filter text.
+	function setView(mode, local) {
+		if (mode === viewMode) return;
+		viewMode = mode;
+		clearTimeout(filterTimer);
+		const q = filter.value;
+		filter.value = savedQuery;
+		savedQuery = q;
+		query = filter.value;
+		multi.clear();
+		anchor = null;
+		cursor = null;
+		tagPick = [];
+		if (!local) send({ name: 'setView', mode });
+		renderToolbar();
+		render();
+	}
+
+	// The toolbar buttons and the filter box for the view shown.
+	function renderToolbar() {
+		const tags = tagMode();
+		viewSwitch.style.display = state.tagsView && state.tagsView.enabled ? '' : 'none';
+		if (viewSwitch.dataset.view !== (tags ? 'tags' : 'notebooks')) {
+			viewSwitch.dataset.view = tags ? 'tags' : 'notebooks';
+			viewSwitch.innerHTML = tags ? ICON.tag : ICON.notebooks;
+		}
+		viewSwitch.title = tags ? 'Tags view. Click to show notebooks' : 'Notebooks view. Click to show tags';
+		newButtons.forEach(b => { b.style.display = tags ? 'none' : ''; });
+		newTagBtn.style.display = tags ? '' : 'none';
+		emptyTagsBtn.style.display = tags ? '' : 'none';
+		emptyTagsBtn.classList.toggle('ot-pressed', showEmptyTags());
+		emptyTagsBtn.title = showEmptyTags() ? 'Empty tags are shown. Click to hide them' : 'Empty tags are hidden. Click to show them';
+		filter.placeholder = tags ? 'Filter tags…' : 'Filter notes…';
+	}
+
+	let newTagPending = false; // a second click while the plugin makes the tag does nothing
+	function newTag() {
+		if (newTagPending) return;
+		// The new tag must be visible: no filter, no search results over the list.
+		if (query.trim()) { clearTimeout(filterTimer); filter.value = ''; query = ''; }
+		if (results) clearSearch();
+		newTagPending = true;
+		send({ name: 'newTag' }).finally(() => { newTagPending = false; }).then(id => {
+			if (typeof id !== 'string' || !id) return;
+			multi.clear();
+			tagPick = [];
+			selectedTag = id;
+			cursor = { kind: 'tag', id };
+			pendingTagReveal = id;
+			render();
+			revealTag();
+		}).catch(() => {});
+	}
+
+	function revealTag() {
+		if (!pendingTagReveal) return;
+		const row = list.querySelector('.ot-tag[data-id="' + pendingTagReveal + '"]');
+		if (!row) return;
+		const id = pendingTagReveal;
+		pendingTagReveal = '';
+		paintSelection();
+		scrollRowIntoView(row);
+		// New tag, like a new note: the name is typed in the tree at once.
+		const tag = tagById.get(id);
+		if (tag && state.newTag === id && !editing) startRename({ kind: 'tag', id, title: tag.title }, row);
+	}
+
+	// The selection moved away from the tag New tag made: the plugin deletes
+	// it if it is still unused and untitled. `keep`: the tag now selected.
+	function leaveNewTag(keep) {
+		if (!state.newTag || state.newTag === keep) return;
+		send({ name: 'leaveNewTag', keep: keep || '' });
+		state.newTag = '';
+	}
+
+	// A plain click (or the arrows) on a tag: select it and open it.
+	function tagClick(id, redraw) {
+		leaveNewTag(id);
+		selectedTag = id;
+		const entry = tagEntryById.get(id);
+		if (entry && entry.notes.length && !expanded.has(tagKey(id))) setOpen(tagKey(id), true);
+		else if (redraw) render();
+		else paintSelection();
+	}
+
+	// Ctrl/Cmd+click on a tag: adds it to the combined search or takes it out.
+	// The first one also takes the selected tag, as notes do.
+	function togglePick(id) {
+		multi.clear();
+		if (!tagPick.length && selectedTag && selectedTag !== id && tagEntryById.has(selectedTag)) tagPick.push(selectedTag);
+		const i = tagPick.indexOf(id);
+		if (i >= 0) tagPick.splice(i, 1); else tagPick.push(id);
+		tagAnchor = id;
+		render();
+	}
+
+	// Shift+click on a tag: the tags shown from the anchor to this one.
+	function pickRange(id) {
+		const rows = Array.from(list.querySelectorAll('.ot-tag'));
+		const ids = rows.map(r => r.dataset.id);
+		const b = ids.indexOf(id);
+		if (b < 0) return;
+		let a = ids.indexOf(tagAnchor || selectedTag);
+		if (a < 0) a = b;
+		multi.clear();
+		tagPick = ids.slice(Math.min(a, b), Math.max(a, b) + 1);
+		render();
+	}
+
+	// Ends the combined search. Returns true if there was one.
+	function clearPick(redraw) {
+		if (!tagPick.length) return false;
+		tagPick = [];
+		if (redraw) render();
+		return true;
+	}
+
 	function folderPath(folderId) {
 		const names = [];
 		let id = folderId;
@@ -1236,6 +1737,22 @@
 		const item = rowItem(row);
 		cursor = item;
 		if (isSectionHeader(item)) { clearMulti(); anchor = null; paintCursor(); return; } // never part of a selection
+		if (item.kind === 'tag') {
+			// Ctrl/Cmd+click and Shift+click choose tags for the combined search
+			// (tags never join a multiselection of notes). A plain click ends it.
+			if (e.ctrlKey || e.metaKey || e.shiftKey) {
+				e.stopPropagation();
+				e.preventDefault();
+				if (e.shiftKey) pickRange(item.id); else togglePick(item.id);
+				return;
+			}
+			clearMulti();
+			anchor = null;
+			tagAnchor = item.id;
+			if (clearPick(false)) row.dataset.repick = '1'; // the click handler redraws
+			paintCursor();
+			return;
+		}
 		if (e.ctrlKey || e.metaKey || e.shiftKey) {
 			e.stopPropagation();
 			e.preventDefault();
@@ -1265,7 +1782,14 @@
 
 	function rowClick(row, it) {
 		if (row.classList.contains('ot-result')) { send({ name: 'openNote', id: it.id }); return; }
+		if (it.kind === 'tag') {
+			const redraw = !!row.dataset.repick;
+			delete row.dataset.repick;
+			tagClick(it.id, redraw);
+			return;
+		}
 		if (it.kind === 'note') {
+			leaveNewTag('');
 			// Joplin opens a trashed note read-only, with its "in the trash" banner.
 			const note = itemData(it);
 			if (!note) return;
@@ -1346,6 +1870,11 @@
 			// Every row of the notebook: it can be in the tree and in Favorites.
 			if (selectedFolder) list.querySelectorAll('.ot-folder[data-id="' + selectedFolder + '"]').forEach(r => r.classList.add('ot-selected'));
 		}
+		// Tags: the ones chosen for the combined search, else the selected one.
+		if (tagMode()) {
+			if (tagPick.length) tagPick.forEach(id => list.querySelectorAll('.ot-tag[data-id="' + id + '"]').forEach(r => r.classList.add('ot-multi')));
+			else if (selectedTag && !multi.size) list.querySelectorAll('.ot-tag[data-id="' + selectedTag + '"]').forEach(r => r.classList.add('ot-selected'));
+		}
 		paintCursor();
 	}
 
@@ -1363,11 +1892,20 @@
 			markDragged();
 			return;
 		}
-		const view = T.filterTree(tree, query);
-		const searching = !!query.trim();
 		list.textContent = '';
 		// The wrapper is as wide as the longest row, so long names scroll sideways.
 		const wrap = el('div', 'ot-tree');
+		if (tagMode()) {
+			renderTags(wrap);
+			list.appendChild(wrap);
+			list.scrollTop = scrollTop;
+			list.scrollLeft = scrollLeft;
+			paintSelection();
+			markDragged();
+			return;
+		}
+		const view = T.filterTree(tree, query);
+		const searching = !!query.trim();
 		// First, where Joplin's sidebar has "All notes". Left out while filtering:
 		// the filtered tree already shows every match in its notebook.
 		if (state.favorites && !searching) wrap.appendChild(favoritesItem());
@@ -1407,11 +1945,17 @@
 		trashNoteById = new Map(state.trash ? state.trash.notes.map(n => [n.id, n]) : []);
 		trashFolderById = new Map(state.trash ? state.trash.folders.map(f => [f.id, f]) : []);
 		shownNotes = T.visibleNotes(state.notes, state.todos.showCompleted);
-		tree = T.buildTree(state.folders, shownNotes, treeSort()); counts = null;
-		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, treeSort()) : null; trashCounts = null;
+		// Completed to-dos count for "Recently active" even when hidden.
+		tree = T.buildTree(state.folders, shownNotes, treeSort(), state.notes); counts = null;
+		// The Trash keeps its notebooks in title order.
+		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, Object.assign(treeSort(), { folders: 'name-asc' })) : null; trashCounts = null;
 		recentList = T.recentNotes(shownNotes, state.recent || 0);
 		// Favorites whose target exists now. A target in the Trash, gone, or not
 		// synchronised yet is not shown; its record stays in the map.
+		// Tags view: only notes the tree shows (live, known, to-do option applied).
+		tagById = new Map((state.tags || []).map(t => [t.id, t]));
+		tagEntries = state.tags ? T.tagList(state.tags, new Map(shownNotes.map(n => [n.id, n])), treeSort(), showEmptyTags()) : [];
+		tagEntryById = new Map(tagEntries.map(e => [e.tag.id, e]));
 		favSet = new Set((state.favorites || []).map(f => f.id));
 		favList = (state.favorites || []).map(f => {
 			if (f.type === 'folder') { const node = tree.nodes.get(f.id); return node ? { fav: f, data: node.folder, node } : null; }
@@ -1436,6 +1980,7 @@
 	let drawnKey = ''; // what the last rebuild drew, besides the lists
 
 	function setState(data, revealSelected, initial) {
+		applyHeld(data);
 		const prev = state;
 		const folders = mergeList(prev.folders, data.folders);
 		const notes = mergeList(prev.notes, data.notes);
@@ -1443,9 +1988,25 @@
 			folders: mergeList(prev.trash && prev.trash.folders, data.trash.folders),
 			notes: mergeList(prev.trash && prev.trash.notes, data.trash.notes),
 		} : null;
+		const tags = data.tags ? mergeList(prev.tags, data.tags) : null;
 		const listsChanged = folders !== prev.folders || notes !== prev.notes
-			|| (trash ? !prev.trash || trash.folders !== prev.trash.folders || trash.notes !== prev.trash.notes : !!prev.trash);
-		state = Object.assign({}, data, { folders, notes, trash });
+			|| (trash ? !prev.trash || trash.folders !== prev.trash.folders || trash.notes !== prev.trash.notes : !!prev.trash)
+			|| tags !== (prev.tags || null);
+		state = Object.assign({}, data, { folders, notes, trash, tags });
+		// The open note: the panel's own after the first load, like `expanded`.
+		// Every selection change comes as a `selected` message; a push built
+		// before it would bring the old one back (and the arrows set it ahead).
+		if (!initial) state.selected = prev.selected;
+		if (!state.tagsView) state.tagsView = { enabled: false, view: 'notebooks', showEmpty: true };
+		// The view: the saved one on the first load, and again when Tags view is
+		// turned back on. Turned off: Notebooks view (the saved choice is kept).
+		const enabled = !!state.tagsView.enabled;
+		if (initial || (enabled && !tagsEnabledBefore)) {
+			if (state.tagsView.view === 'tags' && viewMode !== 'tags') setView('tags', true);
+		}
+		if (!enabled && viewMode === 'tags') setView('notebooks', true);
+		tagsEnabledBefore = enabled;
+		renderToolbar();
 		if (data.fontSize) applyFontSize(data.fontSize);
 		showIcons = data.showIcons !== false;
 		showCounts = !!data.showCounts;
@@ -1453,6 +2014,7 @@
 		applyTheme(data.themeVars);
 		if (!state.nav) state.nav = { back: false, forward: false };
 		renderNav();
+		renderSortTitle();
 		renderSync(data.sync);
 		if (initial) expanded = new Set(data.expanded || []);
 		const sent = data.icons || {};
@@ -1462,7 +2024,7 @@
 		if (!state.todos) state.todos = { showCompleted: true, onTop: true };
 		// Nothing the tree draws changed (only the selection, the navigation or
 		// the synchronisation state): repaint, don't rebuild every row.
-		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, showIcons, showCounts]);
+		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, showIcons, showCounts, state.tagsView]);
 		const same = !initial && !revealSelected && !listsChanged && !Object.keys(sent).length && key === drawnKey;
 		drawnKey = key;
 		if (same) {
@@ -1472,6 +2034,8 @@
 		}
 		rebuild();
 		pruneMulti();
+		tagPick = tagPick.filter(id => tagEntryById.has(id));
+		if (selectedTag && !tagById.has(selectedTag)) selectedTag = '';
 		followNoteFolder(state.selected); // also picks up a note moved to another notebook
 		const inTrash = id => !!trashTree && (id === TRASH_ID || trashTree.nodes.has(id));
 		const isRecent = id => (id === RECENT_ID && !!state.recent) || (id === FAV_ID && !!state.favorites);
@@ -1481,8 +2045,10 @@
 			pendingReveal = '';
 		}
 		// revealNote redraws the tree itself, then scrolls to the row.
-		if (revealSelected && state.selected) revealNote(state.selected, true);
+		// Tags view never opens tags to show the open note (that could open many).
+		if (revealSelected && state.selected && !tagMode()) revealNote(state.selected, true);
 		else render();
+		revealTag();
 	}
 
 	// Expands the folders above a note so it is visible, then scrolls to it.
@@ -1519,11 +2085,13 @@
 		if (row.dataset.recent) it.recent = true;
 		if (row.dataset.fav) it.fav = true;
 		if (row.dataset.favroot) it.favRoot = true;
+		if (row.dataset.tag) it.tag = row.dataset.tag;
 		return it;
 	}
 	// The part of a row selector that picks an item's section: Recent, a
 	// favorite, inside a favorite notebook, or the tree itself.
 	function sectionSel(it) {
+		if (it.tag) return '[data-tag="' + it.tag + '"]';
 		if (it.recent) return '[data-recent]';
 		if (it.favRoot) return '[data-favroot]';
 		if (it.fav) return '[data-fav]:not([data-favroot])';
@@ -1532,7 +2100,7 @@
 	// A note's row in the section `where` ({ recent, fav, favRoot }; {} = the tree).
 	const noteRowSelector = (id, where) => '.ot-note[data-id="' + id + '"]' + sectionSel(where);
 	const isSectionHeader = it => it.kind === 'trash' || it.kind === 'recent' || it.kind === 'favorites';
-	const searchingTree = () => !results && !!query.trim(); // filtered: every notebook shown open
+	const searchingTree = () => !results && !tagMode() && !!query.trim(); // filtered: every notebook shown open
 
 	// The row of an item: for a note, the one in Recent if the item came from
 	// there, else the tree's (or a search result). Falls back to any row of the
@@ -1560,6 +2128,7 @@
 	}
 
 	function itemData(it) {
+		if (it.kind === 'tag') return tagById.get(it.id);
 		if (it.kind === 'note') return (it.trash ? trashNoteById : noteById).get(it.id);
 		if (it.kind !== 'folder') return null;
 		if (it.trash) return trashFolderById.get(it.id);
@@ -1582,7 +2151,18 @@
 		cursor = it;
 		anchor = it;
 		multi.clear();
+		if (it.kind === 'tag') {
+			// Selected only: nothing opens in Joplin, and the arrows don't open tags.
+			clearTimeout(keyOpenTimer);
+			leaveNewTag(it.id);
+			selectedTag = it.id;
+			tagAnchor = it.id; // Shift+click ranges start here, as `anchor` does for notes
+			paintSelection();
+			scrollRowIntoView(row);
+			return;
+		}
 		if (it.kind === 'note') {
+			leaveNewTag('');
 			state.selected = it.id;
 			followNoteFolder(it.id);
 		} else {
@@ -1598,8 +2178,12 @@
 		}, KEY_OPEN_DELAY);
 	}
 
+	// A tag with no notes shown: never stored as open (it would show open once
+	// it gets a note), as with a click (tagClick).
+	const emptyTag = it => it.kind === 'tag' && !(tagEntryById.get(it.id) || { notes: [] }).notes.length;
+
 	// The key of a row's open state: a favorite notebook has its own.
-	const openKeyOf = it => (it.favRoot && it.kind === 'folder' ? favKey(it.id) : it.id);
+	const openKeyOf = it => (it.kind === 'tag' ? tagKey(it.id) : it.favRoot && it.kind === 'folder' ? favKey(it.id) : it.id);
 
 	function setOpen(id, open) {
 		if (open) expanded.add(id); else expanded.delete(id);
@@ -1611,7 +2195,7 @@
 	// from the anchor, as Shift+click does.
 	function extendSelection(rows, i, step) {
 		const kind = rows[i].dataset.kind;
-		if (kind === 'trash' || kind === 'recent' || kind === 'favorites') return; // these nodes are never selected with others
+		if (kind === 'trash' || kind === 'recent' || kind === 'favorites' || kind === 'tag') return; // these rows are never selected with others
 		const group = groupOf(rowItem(rows[i]));
 		if (!anchor || anchor.kind !== kind || groupOf(anchor) !== group) anchor = rowItem(rows[i]);
 		let j = i + step;
@@ -1665,8 +2249,9 @@
 		case 'End': moveTo(rows[rows.length - 1]); break;
 		case 'ArrowRight':
 			if (!it || it.kind === 'note' || results) break;
-			if (!searchingTree() && !expanded.has(openKeyOf(it))) setOpen(openKeyOf(it), true);
-			else if (rows[i + 1] && cur.parentElement.contains(rows[i + 1])) moveTo(rows[i + 1]); // first child
+			if (!searchingTree() && !expanded.has(openKeyOf(it))) {
+				if (!emptyTag(it)) setOpen(openKeyOf(it), true);
+			} else if (rows[i + 1] && cur.parentElement.contains(rows[i + 1])) moveTo(rows[i + 1]); // first child
 			break;
 		case 'ArrowLeft':
 			if (!it || results) break;
@@ -1679,10 +2264,12 @@
 				clearTimeout(keyOpenTimer);
 				send({ name: 'openNote', id: it.id, focusEditor: !it.trash }); // a trashed note is read-only
 			} else if (!results && !searchingTree()) {
-				setOpen(openKeyOf(it), !expanded.has(openKeyOf(it)));
+				const key = openKeyOf(it);
+				if (expanded.has(key) || !emptyTag(it)) setOpen(key, !expanded.has(key));
 			}
 			break;
 		case 'F2': {
+			if (it && it.kind === 'tag') { send({ name: 'renameTag', id: it.id }); break; } // Joplin's own prompt
 			const data = it && !it.trash && multi.size <= 1 && itemData(it);
 			if (data && !isEncrypted(data)) startRename({ kind: it.kind, id: it.id, title: data.title }, cur);
 			break;
@@ -1691,6 +2278,7 @@
 		case 'Backspace': {
 			if (e.key === 'Backspace' && !e.metaKey) { handled = false; break; } // Cmd+Backspace on macOS
 			if (it && it.kind === 'trash' && !multi.size) { send({ name: 'emptyTrash' }); break; } // Joplin asks first
+			if (it && it.kind === 'tag' && !multi.size) { send({ name: 'deleteTag', id: it.id }); break; } // the plugin asks first
 			if (it && (it.kind === 'recent' || it.kind === 'favorites') && !multi.size) break;
 			const items = multi.size ? Array.from(multi.values()) : (it ? [it] : []);
 			if (!items.length) break;
@@ -1759,6 +2347,19 @@
 				quietUntil = 0;
 				state.selected = msg.id;
 				paintSelection();
+				return;
+			}
+			// Tags view: highlight the note in every tag that shows it; no tag is
+			// opened to show it, and the row under the cursor stays where it is.
+			if (tagMode()) {
+				if (msg.id && !noteById.has(msg.id)) clearTimeout(keyOpenTimer);
+				if (msg.id !== state.selected) { multi.clear(); anchor = null; }
+				const here = cursor && cursor.kind === 'note' && cursor.id === msg.id;
+				if (msg.id && !here) cursor = { kind: 'note', id: msg.id };
+				state.selected = msg.id;
+				followNoteFolder(msg.id);
+				paintSelection();
+				if (here) scrollRowIntoView(rowFor(cursor));
 				return;
 			}
 			// Opened from Recent or Favorites (a click or the arrows there): highlight

@@ -1,38 +1,75 @@
 # Tree Panel
 
-An Obsidian-like file explorer for Joplin. Notebooks and notes appear in one collapsible tree, the way Obsidian shows folders and files, and that single panel replaces both Joplin's sidebar and its note list.
+**An Obsidian-like file explorer for Joplin.** Joplin's sidebar and note list, replaced by one tree, with a lot more built in.
+
+Notebooks, notes and tags in one collapsible tree, the way Obsidian's file explorer shows folders and files. One panel does the work of two columns, and your editor gets the room back.
 
 ![Tree Panel](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Icons%20Option.png)
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
-## New in 1.2.0: Favorites
+> **New in 1.3.0:** [Tags view](#tags-view) with combined AND / OR search, and notebooks sorted by **Recently active**.
 
-**Joplin has no Favorites. Tree Panel now does.** Pin the notes and notebooks you use most to the top of the tree, in your own order, and reach them in one click.
+## Why Tree Panel
+
+### Joplin's sidebar and note list, replaced and upgraded
+
+Joplin normally uses three columns. Tree Panel needs one:
+
+| Joplin's default layout | With Tree Panel |
+| --- | --- |
+| Sidebar · Note list · Editor | Tree · Editor |
+
+That gives the editor about 500 px back. Nothing is lost: everything you opened those two columns for is in the tree, and then some:
+
+- **Notebooks and notes together**, with indent guides, notebook icons and note counts. The open note is highlighted and its notebooks open by themselves.
+- **Recent notes** at the top, **Trash** at the bottom, a **filter** that narrows the tree as you type, and full-text **search** with Joplin's syntax.
+- **Drag and drop** to reorganise, or drag a note into the editor to link to it. **Multiselection** with Ctrl/Shift+click.
+- **Full keyboard control**, plus back and forward through the notes you opened.
+- A complete **right-click menu**: every action Joplin's sidebar and note list offer, running Joplin's own commands and dialogs.
+- **Synchronisation status at a glance**, and a red marker that lists conflicts with what to do about them.
+- Joplin's themes, any font, any size.
+
+### Tag management that works
+
+Joplin hides tags at the bottom of the sidebar. In Tree Panel they get a whole view: one click on the toolbar switches from notebooks to tags.
+
+- **Every tag with its notes under it**, sorted like the rest of the tree, with counts.
+- **Combined search:** Ctrl+click two or more tags to list the notes that have **all** of them (AND) or **any** of them (OR).
+- **Create, rename and delete** right in the list. A new tag is named in place, with no dialog.
+- **A better Tags box:** tick tags on one note or many at once, filter as you type, create a tag on the spot. It lists every tag, including new ones that no note has yet.
+- Your notes are never edited. Only tags, and which notes have them, change.
+
+![Tags view](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Tags.png)
+
+[More about Tags view](#tags-view). Off by default: Tools > Options > Tree Panel > Enable Tags view.
+
+### Favorites, at last
+
+Joplin has never had Favorites. Tree Panel does. Pin the notes and notebooks you use most to the top of the tree, in your own order, one click away.
+
+- **On every device:** Favorites synchronise with Joplin's own synchronisation. No extra setup, no server, no account.
+- **Your notes stay untouched:** no tags and no hidden data in your notes or notebooks. Tree Panel keeps the list in a note of its own.
+- **Quick to use:** add one with a right-click or by dropping it on the Favorites node, and drag to reorder.
 
 ![Favorites](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Favorites.png)
 
-- **On all your devices:** Favorites synchronise with Joplin's own synchronisation. No extra setup, no server, no account.
-- **Your notes stay untouched:** no tags, no hidden data added to your notes or notebooks. Tree Panel keeps the list in its own note.
-- **Right where you work:** add with a right-click or by dropping an item on the Favorites node, reorder by dragging. [How Favorites work](#favorites)
+[More about Favorites](#favorites). Off by default: Tools > Options > Tree Panel > Show Favorites.
 
-Off by default: turn it on in Tools > Options > Tree Panel > Show Favorites.
+## Get started
 
-**Fixed in 1.2.1:**
-- The Trash node now lists everything in Joplin's Trash, including items deleted before Joplin started.
-- The conflict marker next to the synchronisation button also finds conflicts from earlier synchronisations.
-- Delete permanently on a trashed notebook now deletes it and everything in it.
-- Rename no longer leaves the panel unresponsive when the tree refreshes while the right-click menu is open.
-- Faster with many notebooks and notes: the tree updates only what changed and redraws only when something it shows changed, notebook changes are checked with lighter requests, and the filter box waits until you stop typing.
+1. In Joplin, go to Tools > Options > Plugins (Joplin > Settings > Plugins on macOS).
+2. Search for **Tree Panel**, click Install, and restart Joplin.
+3. On first start the plugin offers to replace the sidebar and the note list for you. Accept, drag the **Tree Panel** item to the far left, and click **Done** (or press Escape). Joplin remembers the position.
 
-### Earlier releases
+You can do step 3 again at any time with **View > Replace sidebar and note list with file tree**. To get Joplin's columns back, use View > Toggle sidebar and View > Toggle note list.
 
-> **New in 1.1.1:**
-> - [Recent](#recent) at the top of the tree: your most recently modified notes, newest first, like Joplin's "All notes" sorted by modified time. Choose how many (10, 25, 50, 100 or all) or turn it off in the options. Collapse all and Expand all now include Recent and the Trash.
-> - More in the [right-click menu](#right-click-menu): Duplicate, Switch between note and to-do, Open in new window, Toggle external editing, Copy external link, Export, and Edit notebook (title and icon). Duplicate, Switch, Export and Copy links also work on a multiselection.
-> - Notes and notebooks that are not decrypted yet show a lock and "Encrypted" instead of "Untitled", and update once decryption finishes.
->
-> **New in 1.0.4:** Joplin's Trash at the bottom of the tree, full keyboard navigation, a New to-do button, Note properties in the right-click menu, and a red marker next to the [synchronisation button](#synchronisation-button) when a synchronisation finds conflicts.
+Commands (assignable in Keyboard Shortcuts):
+
+- **Toggle file tree panel** (default Ctrl/Cmd+Shift+E)
+- **Tree Panel: search**
+- **Tree Panel: go back in note history**
+- **Tree Panel: go forward in note history**
 
 ## Like Obsidian's file explorer
 
@@ -43,16 +80,6 @@ If you have used Obsidian, you already know how this works:
 - Drag and drop notes and notebooks to reorganise them
 - Back and forward buttons step through the notes you opened
 - Favorites at the top of the tree, like Obsidian's bookmarks, but in the same tree instead of a separate pane
-
-## More room for your notes
-
-Joplin normally uses three columns. Tree Panel needs only one:
-
-| Joplin's default layout | With Tree Panel |
-| --- | --- |
-| Sidebar · Note list · Editor | Tree · Editor |
-
-With Joplin's default layout the editor gains about 500 px. The tree has everything you would otherwise open those columns for: your most recent notes, search, sort, to-do options, new note, new to-do, new notebook, export, the Trash and synchronisation.
 
 ## Favorites
 
@@ -76,6 +103,22 @@ The **Recent** node at the top of the tree, above your notebooks, lists the note
 - Opening a note from Recent leaves the rest of the tree as it is, and the arrow keys move within Recent. The open note is highlighted both in Recent and in its notebook.
 - Recent is hidden while you type in the filter box, where every match already shows in its notebook. Collapse all and Expand all close and open it, along with the notebooks and the Trash.
 
+## Tags view
+
+Turn it on in Tools > Options > Tree Panel > Enable Tags view. A toggle button appears at the left of the toolbar, like Joplin's Markdown / Rich Text toggle: its icon shows the current view (a folder for your notebooks, a tag for your tags), and a click switches to the other one. The panel remembers which one you chose.
+
+- Tags are listed by name, like in Joplin's sidebar. Click a tag to open it: its notes are listed under it, in the order chosen in the sort menu. A note with several tags is listed under each of them, and the open note is highlighted wherever it appears. Notes without tags are only in Notebooks view.
+- The notes under a tag are the notes themselves: open, rename, move, tag, copy a link, drag into a note as a link, or delete them as in the tree.
+- **Counts** follow "Show number of notes in notebooks", and like Joplin's sidebar they leave out completed to-dos when "Show completed to-dos" is off.
+- **Empty tags** (no notes shown) appear faded. The empty-tags button on the toolbar hides or shows them.
+- **Filter tags…** narrows the list by tag name (not by note title, and with no AND / OR: that is the combined search below). It keeps its own text: switching views doesn't carry it over.
+- **Combined search:** Ctrl+click (Cmd+click) tags, or Shift+click a range. From two tags on, the matching notes are listed at the top, with the chosen tags, an AND / OR switch and the number of notes. AND lists, in one group, the notes that have all the tags; OR lists each tag with all its notes, so a note with several of the tags appears under each (the number counts it once). Results follow the sort menu and Show completed to-dos. Opening a note from the results keeps the search; the tag list stays below it, so you can Ctrl+click more tags in, also after narrowing the list with Filter tags…. Remove a tag from the search with its ×; a plain click on a tag or Escape ends the search.
+- **New tag** adds "Untitled tag" to the list with its name ready to type, as when you rename a note in the tree. Press Enter to keep the name you typed. Escape, or leaving it with the name unchanged, removes it at once. If Joplin refuses the name (it is already taken), the box opens again so you can change it.
+- **Tagging notes:** right-click a note (or several selected notes) > **Tags**. With Tags view enabled this opens Tree Panel's own tags box: a filter field over a scrolling list of every tag with check boxes, including new tags no note has yet (Joplin's own box lists only tags that some note already has). The note's tags are ticked and listed first. With several notes, a tag only some of them have is half-ticked; leave it, or click it to put it on all of them or take it off all of them. Type a name no tag has to get **Create tag**. Press OK (or Enter in the empty field) to save.
+- **Rename** (right-click or F2) is Joplin's own prompt. Joplin decides about duplicates: `Work` and `work` are the same tag.
+- **Delete** (right-click or the Delete key) removes the tag from every note, after asking. The notes themselves are not changed. Tags have no Trash: this can't be undone, and the tag goes on every synchronised device.
+- Tags from another device, or tagged in Joplin's own tag bar or Tags box, show up within a few seconds while Tags view is open. Tags that are not decrypted yet appear once they are.
+
 ## Right-click menu
 
 Right-click a note or notebook for the same actions as in Joplin's sidebar and note list. Each one runs Joplin's own command, so it opens Joplin's own dialogs.
@@ -87,7 +130,7 @@ Right-click a note or notebook for the same actions as in Joplin's sidebar and n
 - **Export** opens a list of formats. Notes: PDF, Markdown, Markdown + Front Matter, HTML or RAW. Notebooks (with their sub-notebooks): JEX, Markdown, Markdown + Front Matter, HTML or RAW. You then choose the folder to export to. A JEX file is named after the notebook, and an existing file is never overwritten.
 - **Copy external link** copies a `joplin://` link that opens the note from another application.
 - **Toggle external editing** opens the note in the external editor set in Joplin's options, or stops editing it there.
-- With several items selected (Ctrl/Cmd+click or Shift+click), the menu offers Duplicate, Switch between note and to-do, Edit tags, Copy links, Export, Move and Delete for all of them.
+- With several items selected (Ctrl/Cmd+click or Shift+click), the menu offers Duplicate, Switch between note and to-do, Tags, Copy links, Export, Move and Delete for all of them.
 - Items in the Trash have their own menu: Restore and Delete permanently.
 
 ## Synchronisation button
@@ -114,11 +157,12 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 - Recent at the top of the tree: your most recently modified notes, newest first, like Joplin's "All notes" sorted by modified time. Choose how many in the options (10, 25, 50, 100 or all; 25 by default), or turn it off. Notes edited on another device move up after a synchronisation
 - Filter box: narrows the tree by title as you type and highlights the match
 - Search box: searches the text of all notes, with Joplin's search syntax, and lists up to 1,000 results (Ctrl/Cmd+F in the panel)
+- Sort notebooks by title (A to Z or Z to A) or by **Recently active**: notebooks with the most recently modified notes first, notes in sub-notebooks included
 - Sort notes by title, modified time or created time, in either direction. Optionally hide completed to-dos or list uncompleted to-dos first
 
 **Organize**
 - Toolbar buttons for New note, New to-do, New notebook, Sort, Collapse all, Expand all and Synchronise
-- [Right-click menu](#right-click-menu) with everything Joplin's sidebar and note list offer: Rename, Move, Duplicate, Switch between note and to-do, Edit tags, Copy Markdown or external link, Open in new window, Toggle external editing, Export, Edit notebook, Note properties, Add to Favorites, Delete. Notebooks also offer New note, New to-do and New sub-notebook; items in the Trash offer Restore and Delete permanently
+- [Right-click menu](#right-click-menu) with everything Joplin's sidebar and note list offer: Rename, Move, Duplicate, Switch between note and to-do, Tags, Copy Markdown or external link, Open in new window, Toggle external editing, Export, Edit notebook, Note properties, Add to Favorites, Delete. Notebooks also offer New note, New to-do and New sub-notebook; items in the Trash offer Restore and Delete permanently
 - Select several items with Ctrl+click or Shift+click (Cmd on macOS) and act on all of them
 - Keyboard navigation: click the tree (or press ↓ in the filter or search box), then ↑/↓ and Home/End to move and open, ←/→ to collapse and expand, Enter to open a note in the editor, F2 to rename, Delete to move to the Trash, Shift+↑/↓ and Ctrl/Cmd+A to select
 - Move notes and notebooks by dragging them onto a notebook, or with **Move** in the right-click menu, which opens a notebook picker
@@ -136,33 +180,10 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 
 Settings are in Tools > Options > Tree Panel. The tree remembers which notebooks are open, your sort order and your history, and updates itself when notes change, including after a synchronisation.
 
-## Install
-
-1. In Joplin, go to Tools > Options > Plugins (Joplin > Settings > Plugins on macOS).
-2. Search for "Tree Panel", click Install, and restart Joplin.
-
-## Use it instead of the sidebar and the note list
-
-On first start the plugin offers to do this for you. You can also run **View > Replace sidebar and note list with file tree** at any time. It hides the sidebar and the note list and opens Joplin's layout editor. Drag the **Tree Panel** item to the far left, then click **Done** (or press Escape). Joplin remembers the position.
-
-To get them back, use View > Toggle sidebar and View > Toggle note list.
-
-Commands (assignable in Keyboard Shortcuts):
-
-- **Toggle file tree panel** (default Ctrl/Cmd+Shift+E)
-- **Tree Panel: search**
-- **Tree Panel: go back in note history**
-- **Tree Panel: go forward in note history**
-
 ## Limitations
-
 - Joplin does not let plugins move panels, so the one-time drag to the left is manual.
-- Notebooks always sort by name. Date sorting applies to notes only.
-- Moving a note in the tree (drag and drop or Move to notebook) updates its modified date, so it moves to the top of Recent. Joplin's own move keeps the date, but plugins can only move notes in a way that updates it.
-- Desktop only.
 
 ## Development
-
 ```
 npm ci
 npm test
@@ -172,5 +193,4 @@ npm run dist
 `npm run dist` writes the plugin archive (`real.ursus-tree.panel.jpl`) and its metadata (`real.ursus-tree.panel.json`) to `publish/`.
 
 ## License
-
 MIT

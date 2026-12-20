@@ -17,7 +17,7 @@ html, body {
 
 .ot-header {
 	display: flex;
-	justify-content: center;
+	justify-content: flex-start; /* left: switching views changes the buttons, centred they would shift */
 	gap: 2px;
 	padding: 6px 6px 2px;
 }
@@ -169,6 +169,25 @@ mark {
 	position: absolute;
 	left: 7px;
 }
+/* Sort menu: group headings, one choice per group (radio), to-do options (check boxes) */
+.ot-menuhead {
+	padding: 4px 8px 2px;
+	font-size: 0.8em;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--joplin-color-faded, #999);
+	cursor: default;
+}
+.ot-menuitem.ot-radio::before, .ot-menuitem.ot-check::before {
+	position: absolute;
+	left: 7px;
+	width: 1em;
+	text-align: center;
+}
+.ot-menuitem.ot-radio::before { content: '○'; }
+.ot-menuitem.ot-radio.ot-checked::before { content: '●'; }
+.ot-menuitem.ot-check::before { content: '☐'; }
+.ot-menuitem.ot-check.ot-checked::before { content: '☑'; }
 
 .ot-iconbtn:disabled { opacity: 0.3; cursor: default; background: transparent; }
 .ot-sync-pending, .ot-sync-pending:hover { color: #3b8eea; } /* not synchronised: blue */
@@ -332,3 +351,123 @@ mark {
 
 /* Menu entry that opens a submenu (Export) */
 .ot-submenu::after { content: '›'; margin-left: auto; padding-left: 1em; color: var(--joplin-color-faded, #999); }
+
+/* Tags view. The Notebooks / Tags toggle is one button, first on the toolbar,
+   showing the icon of the view shown. The empty-tags button looks pressed while
+   they are shown. */
+/* Set apart from the other buttons: framed, tinted, the icon in full color,
+   and a divider line after it. */
+.ot-viewswitch {
+	position: relative;
+	margin-right: 9px;
+	border: 1px solid var(--joplin-divider-color, rgba(127, 127, 127, 0.35));
+	background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25));
+	color: var(--joplin-color, #dcddde);
+}
+.ot-viewswitch:hover { border-color: var(--joplin-color-faded, #999); }
+.ot-viewswitch::after {
+	content: '';
+	position: absolute;
+	right: -6px;
+	top: 15%;
+	height: 70%;
+	border-right: 1px solid var(--joplin-divider-color, rgba(127, 127, 127, 0.35));
+	pointer-events: none;
+}
+.ot-iconbtn.ot-pressed {
+	background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25));
+	color: var(--joplin-color, #dcddde);
+}
+.ot-tagicon { color: var(--joplin-color-faded, #888); }
+.ot-tagicon svg { width: 1.1em; height: 1.1em; }
+/* A tag with no note shown: faded, no chevron, no count */
+.ot-emptytag > .ot-label, .ot-emptytag > .ot-tagicon { opacity: 0.55; }
+/* Combined search: chips strip and result groups above the tag list */
+.ot-combined {
+	margin-bottom: 4px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid var(--joplin-divider-color, rgba(255, 255, 255, 0.1));
+}
+.ot-tagchips {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 4px 6px;
+	position: sticky;
+	left: 0;
+	max-width: calc(100vw - 24px);
+}
+.ot-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 1px 2px 1px 7px;
+	border-radius: 10px;
+	background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25));
+	color: var(--joplin-color, #dcddde);
+	font-size: 0.9em;
+}
+.ot-chipx, .ot-chipmode {
+	display: inline-flex;
+	align-items: center;
+	border: none;
+	background: transparent;
+	color: var(--joplin-color-faded, #999);
+	font: inherit;
+	cursor: pointer;
+}
+.ot-chipx { padding: 1px; border-radius: 50%; }
+.ot-chipx svg { width: 0.9em; height: 0.9em; }
+.ot-chipx:hover, .ot-chipmode:hover { color: var(--joplin-color, #dcddde); background: var(--joplin-background-color-hover3, rgba(255, 255, 255, 0.08)); }
+.ot-chipmode {
+	padding: 1px 6px;
+	border: 1px solid var(--joplin-divider-color, rgba(255, 255, 255, 0.15));
+	border-radius: 4px;
+	font-size: 0.8em;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+}
+.ot-chipcount { margin-left: 2px; color: var(--joplin-color-faded, #888); font-size: 0.85em; }
+.ot-grouphead {
+	padding: 3px 6px 1px;
+	color: var(--joplin-color-faded, #888);
+	font-size: 0.85em;
+	white-space: nowrap;
+}
+
+/* The panel's own Tags box (right-click > Tags while Tags view is enabled):
+   a filter field over a scrolling list of every tag with check boxes, OK / Cancel.
+   The list scrolls inside the box, so 50+ tags keep the box the same size. */
+.ot-tagsbox { max-height: 80%; }
+.ot-checklist { flex: 1 1 auto; min-height: 6em; max-height: 22em; border: 1px solid var(--joplin-divider-color, rgba(127, 127, 127, 0.35)); border-radius: 4px; padding: 2px 0; }
+.ot-tagcheck {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 8px;
+	cursor: pointer;
+	user-select: none;
+	white-space: nowrap;
+}
+.ot-tagcheck:hover { background: var(--joplin-background-color-hover3, rgba(255, 255, 255, 0.08)); }
+.ot-tagcheck.ot-active { background: var(--joplin-selected-color, rgba(127, 127, 127, 0.3)); }
+.ot-tagcheck input { margin: 0; flex: none; pointer-events: none; accent-color: var(--joplin-color-hover, #7f6df2); }
+.ot-checklabel { overflow: hidden; text-overflow: ellipsis; }
+.ot-checknote { margin-left: auto; padding-left: 8px; color: var(--joplin-color-faded, #999); font-size: 0.85em; }
+.ot-checksep { margin: 3px 8px; border-top: 1px solid var(--joplin-divider-color, rgba(127, 127, 127, 0.35)); }
+.ot-create { color: var(--joplin-color-hover, #7f6df2); }
+.ot-createplus { width: 13px; text-align: center; font-weight: 600; }
+.ot-boxsummary { padding: 0 4px; color: var(--joplin-color-faded, #999); font-size: 0.85em; }
+.ot-dialog-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 2px; }
+.ot-dialog-btn {
+	padding: 0.25em 0.9em;
+	border: 1px solid var(--joplin-divider-color, #888);
+	border-radius: 4px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+.ot-dialog-btn:hover { background: var(--joplin-background-color-hover3, rgba(255, 255, 255, 0.08)); }
+.ot-dialog-btn.ot-primary { background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25)); }

@@ -33,11 +33,25 @@ export default class NoteHistory {
 
 	// Moves by `delta` (-1 back, +1 forward), skipping and dropping notes for which
 	// `exists` is false. Returns the note id to open, or null if there is none.
-	public async step(delta: number, exists: (id: string)=> Promise<boolean>): Promise<string | null> {
+	// Steps run one at a time (a quick double Back would otherwise drop entries
+	// by stale positions). If `exists` throws, nothing is changed.
+	public step(delta: number, exists: (id: string)=> Promise<boolean>): Promise<string | null> {
+		const run = this.stepping.then(() => this.stepNow(delta, exists));
+		this.stepping = run.catch((): null => null);
+		return run;
+	}
+
+	private stepping: Promise<unknown> = Promise.resolve();
+
+	private async stepNow(delta: number, exists: (id: string)=> Promise<boolean>): Promise<string | null> {
 		let idx = this.index + delta;
 		while (idx >= 0 && idx < this.ids.length) {
 			const id = this.ids[idx];
-			if (await exists(id)) {
+			const at = this.index;
+			const found = await exists(id);
+			// A note recorded meanwhile moved the position: start again from the current entry.
+			if (this.ids[idx] !== id || this.index !== at) { idx = this.index + delta; continue; }
+			if (found) {
 				this.index = idx;
 				return id;
 			}

@@ -1,13 +1,15 @@
 // Pure tree logic, shared by the panel and the tests. No DOM access here.
 (function(root) {
 	const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-	const byTitle = (a, b) => collator.compare(a.title || '', b.title || '');
+	// Equal titles ("Untitled", or "Work" and "work") are ordered by id, so
+	// they keep their places whatever order the lists come in.
+	const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+	const byTitle = (a, b) => collator.compare(a.title || '', b.title || '') || byId(a, b);
 
-	// sort = { field: 'name' | 'updated' | 'created', desc: boolean, todosOnTop: boolean }.
-	// Folders carry no meaningful dates for this purpose (Joplin only updates
-	// them when the folder itself is edited), so they always sort by name,
-	// following the direction only in name mode.
-	function comparators(sort) {
+	// sort = { field: 'name' | 'updated' | 'created', desc: boolean, todosOnTop: boolean,
+	//         folders: 'name-asc' | 'name-desc' | 'active-desc' }.
+	// `field`/`desc` order the notes, `folders` the notebooks (their own sort).
+	function comparators(sort, activity) {
 		const field = (sort && sort.field) || 'name';
 		const desc = !!(sort && sort.desc);
 		const sign = desc ? -1 : 1;
@@ -19,15 +21,42 @@
 		// first (in the chosen order), then notes and completed to-dos together.
 		const open = n => (n.is_todo && !n.todo_completed ? 0 : 1);
 		const noteCmp = sort && sort.todosOnTop ? (a, b) => open(a) - open(b) || baseCmp(a, b) : baseCmp;
-		const folderCmp = field === 'name' ? (a, b) => sign * byTitle(a, b) : byTitle;
+		const folderMode = (sort && sort.folders) || 'name-asc';
+		let folderCmp = byTitle;
+		if (folderMode === 'name-desc') folderCmp = (a, b) => -byTitle(a, b);
+		else if (folderMode === 'active-desc' && activity) {
+			// Newest note activity first; notebooks without notes last, by title.
+			folderCmp = (a, b) => (activity.get(b.id) || 0) - (activity.get(a.id) || 0) || byTitle(a, b);
+		}
 		return { noteCmp, folderCmp };
+	}
+
+	// "Recently active": per notebook, the newest user_updated_time of any note
+	// inside it, sub-notebooks included (Joplin's last_note_user_updated_time).
+	// Notebooks with no notes are left out (0).
+	function folderActivity(nodes, roots, notes) {
+		const out = new Map();
+		for (const n of notes) {
+			const t = n.user_updated_time || 0;
+			if (t > (out.get(n.parent_id) || 0)) out.set(n.parent_id, t);
+		}
+		const up = node => {
+			let t = out.get(node.folder.id) || 0;
+			for (const ch of node.folders) t = Math.max(t, up(ch));
+			if (t) out.set(node.folder.id, t);
+			return t;
+		};
+		roots.forEach(up); // buildTree has cut parent cycles: no loop
+		for (const id of Array.from(out.keys())) if (!nodes.has(id)) out.delete(id);
+		return out;
 	}
 
 	// Builds { roots: [folderNode], rootNotes: [] } where
 	// folderNode = { folder, folders: [folderNode], notes: [note] }.
-	// Folders sort before notes, both alphabetically (like Obsidian).
-	function buildTree(folders, notes, sort) {
-		const { noteCmp, folderCmp } = comparators(sort);
+	// Folders sort before notes. `activityNotes`: the notes that count for
+	// "Recently active" (all live notes, also completed to-dos that are hidden);
+	// `notes` when left out.
+	function buildTree(folders, notes, sort, activityNotes) {
 		const nodes = new Map();
 		for (const f of folders) nodes.set(f.id, { folder: f, folders: [], notes: [] });
 
@@ -36,6 +65,27 @@
 			const parent = node.folder.parent_id && nodes.get(node.folder.parent_id);
 			(parent ? parent.folders : roots).push(node);
 		}
+		// Notebooks in a parent cycle (moves on two devices) or their own
+		// parent have no root: they and everything in them would be missing.
+		// Each such group has one cycle (a notebook has one parent): cut it at
+		// one notebook, shown at the top level.
+		const reached = new Set();
+		const mark = node => {
+			if (reached.has(node.folder.id)) return;
+			reached.add(node.folder.id);
+			node.folders.forEach(mark);
+		};
+		roots.forEach(mark);
+		for (const node of nodes.values()) {
+			if (reached.has(node.folder.id)) continue;
+			const seen = new Set();
+			let n = node;
+			while (!seen.has(n.folder.id)) { seen.add(n.folder.id); n = nodes.get(n.folder.parent_id); }
+			const parent = nodes.get(n.folder.parent_id);
+			parent.folders.splice(parent.folders.indexOf(n), 1);
+			roots.push(n);
+			mark(n);
+		}
 
 		const orphanNotes = [];
 		for (const n of notes) {
@@ -43,6 +93,8 @@
 			(parent ? parent.notes : orphanNotes).push(n);
 		}
 
+		const activity = sort && sort.folders === 'active-desc' ? folderActivity(nodes, roots, activityNotes || notes) : null;
+		const { noteCmp, folderCmp } = comparators(sort, activity);
 		const sortNode = node => {
 			node.folders.sort((a, b) => folderCmp(a.folder, b.folder));
 			node.notes.sort(noteCmp);
@@ -184,7 +236,59 @@
 		return showCompleted ? notes : notes.filter(n => !(n.is_todo && n.todo_completed));
 	}
 
-	const api = { visibleNotes, buildTree, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes };
+	// ---- Tags view ----
+	// The tag list: [{ tag, notes }] sorted by title like Joplin's sidebar
+	// (case-insensitive, the locale's collation), each tag's notes in the sort
+	// menu's order. `tags`: [{ id, title, notes: [note ids] }]; `noteById`: the
+	// notes that may be shown (live, known, completed to-dos already left out
+	// when hidden), so trashed notes, conflict copies and unknown ids drop out.
+	// Tags with no note left are kept only with `showEmpty`.
+	function tagList(tags, noteById, sort, showEmpty) {
+		const { noteCmp } = comparators(sort);
+		const out = [];
+		for (const tag of tags || []) {
+			const seen = new Set();
+			const notes = [];
+			for (const id of tag.notes || []) {
+				const n = noteById.get(id);
+				if (n && !seen.has(id)) { seen.add(id); notes.push(n); }
+			}
+			if (!notes.length && !showEmpty) continue;
+			notes.sort(noteCmp);
+			out.push({ tag, notes });
+		}
+		out.sort((a, b) => byTitle(a.tag, b.tag)); // ties by id (byTitle)
+		return out;
+	}
+
+	// "Filter tags…": the tags whose title contains the text (any case).
+	function filterTags(entries, query) {
+		const q = (query || '').trim().toLowerCase();
+		if (!q) return entries;
+		return entries.filter(e => (e.tag.title || '').toLowerCase().includes(q));
+	}
+
+	// Combined search over the chosen tags (`ids`, in the order chosen; unknown
+	// ones are skipped). AND: one group with the notes that have all of them.
+	// OR: one group per tag with all its notes. `count`: distinct notes.
+	// Returns { tags, groups: [{ tags, notes }], count }.
+	function combineTags(entries, ids, mode) {
+		const byId = new Map(entries.map(e => [e.tag.id, e]));
+		const picked = [];
+		for (const id of ids || []) { const e = byId.get(id); if (e && !picked.includes(e)) picked.push(e); }
+		const chosen = picked.map(e => e.tag);
+		if (!picked.length) return { tags: chosen, groups: [], count: 0 };
+		if (mode === 'or') {
+			const all = new Set();
+			picked.forEach(e => e.notes.forEach(n => all.add(n.id)));
+			return { tags: chosen, groups: picked.map(e => ({ tags: [e.tag], notes: e.notes })), count: all.size };
+		}
+		const sets = picked.slice(1).map(e => new Set(e.notes.map(n => n.id)));
+		const notes = picked[0].notes.filter(n => sets.every(set => set.has(n.id)));
+		return { tags: chosen, groups: [{ tags: chosen, notes }], count: notes.length };
+	}
+
+	const api = { visibleNotes, buildTree, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, tagList, filterTags, combineTags };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.TreePanelLogic = api;
 })(typeof self !== 'undefined' ? self : this);
