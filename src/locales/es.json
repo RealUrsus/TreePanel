@@ -1,0 +1,297 @@
+{
+	"list.and": "{a} y {b}",
+	"common.untitled": "Sin título",
+	"common.encrypted": "Cifrado",
+	"common.cancel": "Cancelar",
+	"common.ok": "OK",
+	"count.notes": {
+		"one": "{n} nota",
+		"other": "{n} notas"
+	},
+	"count.notebooks": {
+		"one": "{n} libreta",
+		"other": "{n} libretas"
+	},
+	"count.subNotebooks": {
+		"one": "{n} sublibreta",
+		"other": "{n} sublibretas"
+	},
+	"count.notesObject": {
+		"one": "{n} nota",
+		"other": "{n} notas"
+	},
+	"toolbar.back": "Atrás",
+	"toolbar.forward": "Avanzar",
+	"toolbar.newNote": "Nueva nota",
+	"toolbar.newTodo": "Nueva tarea",
+	"toolbar.newNotebook": "Nueva libreta",
+	"toolbar.newTag": "Nueva etiqueta",
+	"toolbar.notebooksView": "Vista de libretas. Haz clic para mostrar las etiquetas",
+	"toolbar.tagsView": "Vista de etiquetas. Haz clic para mostrar las libretas",
+	"toolbar.emptyTagsShown": "Se muestran las etiquetas vacías. Haz clic para ocultarlas",
+	"toolbar.emptyTagsHidden": "Las etiquetas vacías están ocultas. Haz clic para mostrarlas",
+	"toolbar.sort": "Cambiar el orden",
+	"toolbar.sortBoth": "Libretas: {notebooks} · Notas: {notes}",
+	"toolbar.collapseAll": "Contraer todo",
+	"toolbar.expandAll": "Expandir todo",
+	"sync.running": "Sincronizando…",
+	"sync.synced": "Todo está sincronizado",
+	"sync.failed": "La última sincronización falló",
+	"sync.pending": "Sin sincronizar",
+	"sync.last": "Última sincronización correcta: {time}",
+	"sync.lastUnknown": "desconocida",
+	"sync.click": "Haz clic para sincronizar",
+	"conflicts.title": "Conflictos de sincronización",
+	"conflicts.more": "… y {n} más",
+	"conflicts.notes": {
+		"one": "{n} nota modificada en dos dispositivos:",
+		"other": "{n} notas modificadas en dos dispositivos:"
+	},
+	"conflicts.originalGone": "(la nota original ya no existe)",
+	"conflicts.notesHelp": "Joplin guardó tu versión local como copia en su carpeta Conflictos.\nCompárala con la nota, copia lo que necesites y borra la copia.",
+	"conflicts.attachments": {
+		"one": "{n} conflicto de adjuntos:",
+		"other": "{n} conflictos de adjuntos:"
+	},
+	"conflicts.attachmentsHelp": "Cada uno es una nota en la libreta \"{folder}\" que contiene\nla otra versión del archivo. Conserva la que quieras y borra la nota.",
+	"conflicts.attachmentsFolder": "Conflictos (archivos adjuntos)",
+	"conflicts.click": "Haz clic para abrir el primero",
+	"filter.notes": "Filtrar notas…",
+	"filter.tags": "Filtrar etiquetas…",
+	"search.placeholder": "Buscar en todas las notas",
+	"search.clear": "Borrar búsqueda",
+	"search.count": {
+		"one": "{n} resultado",
+		"other": "{n} resultados"
+	},
+	"search.none": "Sin resultados",
+	"sort.notebooks": "Libretas",
+	"sort.notes": "Notas",
+	"sort.titleAsc": "Título (A a Z)",
+	"sort.titleDesc": "Título (Z a A)",
+	"sort.modifiedDesc": "Modificación (recientes primero)",
+	"sort.modifiedAsc": "Modificación (antiguas primero)",
+	"sort.createdDesc": "Creación (recientes primero)",
+	"sort.createdAsc": "Creación (antiguas primero)",
+	"sort.active": "Actividad reciente",
+	"sort.activeHelp": "Primero las libretas con las notas modificadas más recientemente (también cuentan las notas de las sublibretas). Las libretas sin notas van al final.",
+	"todos.showCompleted": "Mostrar tareas completadas",
+	"todos.onTop": "Tareas sin completar arriba",
+	"menu.rename": "Renombrar…",
+	"menu.delete": "Borrar",
+	"menu.deleteTag": "Borrar…",
+	"menu.deleteItems": {
+		"one": "Borrar {n} elemento",
+		"other": "Borrar {n} elementos"
+	},
+	"menu.emptyTrash": "Vaciar papelera…",
+	"menu.restore": "Restaurar",
+	"menu.restoreItems": {
+		"one": "Restaurar {n} elemento",
+		"other": "Restaurar {n} elementos"
+	},
+	"menu.deleteForever": "Eliminar permanentemente…",
+	"menu.deleteItemsForever": {
+		"one": "Eliminar {n} elemento permanentemente…",
+		"other": "Eliminar {n} elementos permanentemente…"
+	},
+	"menu.newSubNotebook": "Nueva sublibreta…",
+	"menu.editNotebook": "Editar libreta…",
+	"menu.newWindow": "Abrir en una ventana nueva",
+	"menu.externalEdit": "Alternar edición externa",
+	"menu.move": "Mover a la libreta…",
+	"menu.moveItems": {
+		"one": "Mover {n} elemento a la libreta…",
+		"other": "Mover {n} elementos a la libreta…"
+	},
+	"menu.duplicate": "Duplicar",
+	"menu.duplicateNotes": {
+		"=1": "Duplicar nota",
+		"other": "Duplicar {n} notas"
+	},
+	"menu.toNote": "Cambiar a nota",
+	"menu.toTodo": "Cambiar a tarea",
+	"menu.switchType": "Cambiar entre nota y tarea",
+	"menu.tags": {
+		"=1": "Etiquetas",
+		"other": "Etiquetas de {n} notas"
+	},
+	"menu.copyMarkdownLink": {
+		"=1": "Copiar enlace de Markdown",
+		"other": "Copiar {n} enlaces de Markdown"
+	},
+	"menu.copyExternalLink": {
+		"=1": "Copiar enlace externo",
+		"other": "Copiar {n} enlaces externos"
+	},
+	"menu.export": "Exportar",
+	"menu.exportNotes": {
+		"=1": "Exportar nota",
+		"other": "Exportar {n} notas"
+	},
+	"menu.exportNotebooks": {
+		"=1": "Exportar libreta",
+		"other": "Exportar {n} libretas"
+	},
+	"menu.exportNotesAs": {
+		"=1": "Exportar nota como",
+		"other": "Exportar {n} notas como"
+	},
+	"menu.exportNotebooksAs": {
+		"=1": "Exportar libreta como",
+		"other": "Exportar {n} libretas como"
+	},
+	"menu.back": "Atrás",
+	"menu.noteProperties": "Propiedades de la nota…",
+	"menu.addFavorite": "Añadir a Favoritos",
+	"menu.addFavorites": {
+		"one": "Añadir {n} elemento a Favoritos",
+		"other": "Añadir {n} elementos a Favoritos"
+	},
+	"menu.removeFavorite": "Quitar de Favoritos",
+	"menu.removeFavorites": "Quitar {n} de Favoritos",
+	"menu.selected": {
+		"one": "{n} seleccionado",
+		"other": "{n} seleccionados"
+	},
+	"export.pdf": "PDF - Archivo PDF…",
+	"export.md": "MD - Markdown",
+	"export.mdFrontMatter": "MD - Markdown + Front Matter",
+	"export.html": "HTML - Directorio HTML",
+	"export.raw": "RAW - Directorio de exportación de Joplin",
+	"export.jex": "JEX - Archivo de exportación de Joplin",
+	"export.pickTitle": "Exportar a una carpeta",
+	"export.pickButton": "Exportar aquí",
+	"export.fileName": "Exportación de Joplin",
+	"export.notesDone": {
+		"one": "{n} nota exportada a {path}",
+		"other": "{n} notas exportadas a {path}"
+	},
+	"export.notebooksDone": {
+		"one": "{n} libreta exportada a {path}",
+		"other": "{n} libretas exportadas a {path}"
+	},
+	"move.topLevel": "Nivel superior",
+	"move.items": {
+		"one": "Mover {n} elemento a…",
+		"other": "Mover {n} elementos a…"
+	},
+	"move.notebook": "Mover libreta a…",
+	"move.note": "Mover a la libreta",
+	"move.filter": "Escribe para filtrar las libretas…",
+	"move.none": "Ninguna libreta coincide",
+	"tagsBox.filter": "Filtra las etiquetas o escribe una nueva…",
+	"tagsBox.tags": {
+		"one": "{n} etiqueta",
+		"other": "{n} etiquetas"
+	},
+	"tagsBox.ticked": {
+		"one": "{n} marcada",
+		"other": "{n} marcadas"
+	},
+	"tagsBox.some": "{n} en algunas notas",
+	"tagsBox.new": "nueva",
+	"tagsBox.create": "Crear la etiqueta \"{title}\"",
+	"tree.trash": "Papelera",
+	"tree.favorites": "Favoritos",
+	"tree.favoritesHelp": "Haz clic derecho en una nota o libreta > Añadir a Favoritos, o suéltala aquí",
+	"tree.recent": "Recientes",
+	"tree.noMatches": "Sin coincidencias",
+	"tree.noNotes": "Todavía no hay notas",
+	"tags.loading": "Cargando etiquetas…",
+	"tags.noMatches": "Ninguna etiqueta coincide",
+	"tags.none": "Todavía no hay etiquetas",
+	"tags.noNotes": "Sin notas",
+	"tags.unpick": "Quitar de la búsqueda",
+	"tags.and": "Y",
+	"tags.or": "O",
+	"tags.andHelp": "Notas con todas estas etiquetas. Haz clic para ver las notas con cualquiera de ellas.",
+	"tags.orHelp": "Notas con cualquiera de estas etiquetas. Haz clic para ver las notas con todas ellas.",
+	"tags.newTitle": "Etiqueta sin título",
+	"dialog.trashNotebook": "¿Mover la libreta \"{title}\" y todo su contenido ({contents}) a la papelera?",
+	"dialog.trashNote": "¿Mover la nota \"{title}\" a la papelera?",
+	"dialog.trashItems": "¿Mover {items} a la papelera?",
+	"dialog.trashItemsWith": {
+		"=1": "¿Mover {items} a la papelera? La libreta contiene {contents}.",
+		"other": "¿Mover {items} a la papelera? Las libretas contienen {contents}."
+	},
+	"dialog.trashHint": {
+		"=1": "Se puede restaurar desde la papelera de Joplin.",
+		"other": "Se pueden restaurar desde la papelera de Joplin."
+	},
+	"dialog.deleteForeverNotebook": "¿Eliminar permanentemente la libreta \"{title}\" y todo su contenido?\n\nEsta acción no se puede deshacer.",
+	"dialog.deleteForeverItems": "¿Eliminar permanentemente {items} con todo su contenido?\n\nEsta acción no se puede deshacer.",
+	"dialog.deleteTag": "¿Quitar la etiqueta \"{title}\" de todas las notas?",
+	"dialog.deleteTagNotes": {
+		"one": "Está en {n} nota; la nota en sí no cambia.",
+		"other": "Está en {n} notas; las notas en sí no cambian."
+	},
+	"dialog.deleteTagWarning": "Esta acción no se puede deshacer: las etiquetas no van a la papelera, y la etiqueta se elimina en todos los dispositivos sincronizados.",
+	"dialog.layoutManual": "No se pudo mover Tree Panel a la izquierda automáticamente.\n\nOK oculta la barra lateral y la lista de notas y abre el editor de diseño de Joplin. Haz clic en la flecha izquierda de Tree Panel hasta que sea la primera columna (puede requerir varios clics) y pulsa Escape. Solo tienes que hacerlo una vez.",
+	"dialog.setup": "¿Usar el árbol de archivos en lugar de la barra lateral y la lista de notas?\n\nEl árbol muestra juntas las libretas y las notas, así que ambas columnas sobran y el editor gana su espacio.\n\nOK mueve el árbol al extremo izquierdo y oculta la barra lateral y la lista de notas.\n\nPuedes hacerlo más tarde, o deshacerlo, en el menú Ver: \"{replace}\" y \"{restore}\".",
+	"error.trash": {
+		"one": "Borrar: no se pudo mover {n} elemento a la papelera.",
+		"other": "Borrar: no se pudieron mover {n} elementos a la papelera."
+	},
+	"error.deleteForever": {
+		"one": "Eliminar permanentemente: no se pudo eliminar {n} elemento.",
+		"other": "Eliminar permanentemente: no se pudieron eliminar {n} elementos."
+	},
+	"error.favorites": "No se pueden cambiar los Favoritos ahora: no se puede leer su lista en la libreta \".Tree Panel\".",
+	"error.deleteForeverFailed": "Eliminar permanentemente: {error}",
+	"error.emptyTrashFailed": "Vaciar papelera: {error}",
+	"error.restoreFailed": "Restaurar: {error}",
+	"error.favoritesFailed": "Favoritos: {error}",
+	"error.newTagFailed": "Nueva etiqueta: {error}",
+	"error.renameTagFailed": "Renombrar etiqueta: {error}",
+	"error.deleteTagFailed": "Borrar etiqueta: {error}",
+	"error.tagsFailed": "Etiquetas: {error}",
+	"command.toggle": "Alternar panel del árbol de archivos",
+	"command.back": "Tree Panel: retroceder en el historial de notas",
+	"command.forward": "Tree Panel: avanzar en el historial de notas",
+	"command.search": "Tree Panel: buscar",
+	"command.replace": "Reemplazar la barra lateral y la lista de notas por el árbol de archivos",
+	"command.restore": "Restaurar la barra lateral y la lista de notas de Joplin",
+	"settings.theme": "Tema",
+	"settings.themeHelp": "Tree Panel es el aspecto predeterminado de este plugin. Las demás opciones son los temas integrados de Joplin.",
+	"settings.themeLight": "Claro",
+	"settings.themeDark": "Oscuro",
+	"settings.themeOledDark": "OLED oscuro",
+	"settings.themeSolarizedLight": "Solarized claro",
+	"settings.themeSolarizedDark": "Solarized oscuro",
+	"settings.themeAritimDark": "Aritim oscuro",
+	"settings.textColor": "Color del texto",
+	"settings.textColorHelp": "Opcional. Tiene prioridad sobre el tema. Usa un código hexadecimal como #e0e0e0 o rgb(224, 224, 224). Vacío usa el tema.",
+	"settings.backgroundColor": "Color de fondo",
+	"settings.backgroundColorHelp": "Opcional. Tiene prioridad sobre el tema. Usa un código hexadecimal como #1e1e1e o rgb(30, 30, 30). Vacío usa el tema.",
+	"settings.icons": "Mostrar iconos de las libretas",
+	"settings.iconsHelp": "Muestra el icono asignado a cada libreta en Joplin (Editar libreta > Icono).",
+	"settings.recent": "Mostrar Recientes",
+	"settings.recentHelp": "Muestra las notas modificadas más recientemente en la parte superior del árbol.",
+	"settings.recentCount": "Notas recientes",
+	"settings.recentCountHelp": "Número de notas modificadas recientemente que se muestran en la sección Recientes.",
+	"settings.recentCountAll": "Todas",
+	"settings.showCompletedHelp": "También en el menú de orden de la barra de herramientas.",
+	"settings.onTopHelp": "Muestra las tareas sin completar antes que las demás notas de cada libreta. También en el menú de orden de la barra de herramientas.",
+	"settings.favorites": "Mostrar Favoritos",
+	"settings.favoritesHelp": "Muestra tus notas y libretas favoritas en la parte superior del árbol (clic derecho > Añadir a Favoritos). Se guardan en una libreta llamada \".Tree Panel\", que Tree Panel oculta, para que se sincronicen con tus otros dispositivos. Si la sincronización está configurada, esa libreta se crea después de la próxima sincronización.",
+	"settings.tags": "Activar la vista de etiquetas",
+	"settings.tagsHelp": "Añade un botón a la izquierda de la barra de herramientas que alterna el panel entre tus libretas y tus etiquetas. Debajo de cada etiqueta están sus notas.",
+	"settings.trash": "Mostrar la papelera",
+	"settings.trashHelp": "Muestra la papelera de Joplin al final del árbol, donde los elementos borrados se pueden restaurar o eliminar permanentemente.",
+	"settings.counts": "Mostrar el número de notas de las libretas",
+	"settings.countsHelp": "Muestra cuántas notas contiene cada libreta, incluidas sus sublibretas.",
+	"settings.font": "Fuente",
+	"settings.fontHelp": "Las fuentes deben estar instaladas en tu equipo. Para usar otra fuente, escribe su nombre abajo.",
+	"settings.fontDefault": "Predeterminada de Joplin",
+	"settings.fontSystem": "Interfaz del sistema",
+	"settings.fontSans": "Sin serifa (Helvetica / Arial)",
+	"settings.fontSerif": "Con serifa (Georgia)",
+	"settings.fontMono": "Monoespaciada",
+	"settings.customFont": "Nombre de fuente personalizada",
+	"settings.customFontHelp": "Opcional. Tiene prioridad sobre la lista anterior, por ejemplo: Fira Sans, Calibri",
+	"settings.fontSize": "Tamaño de fuente (px)",
+	"settings.fontSizeHelp": "Tamaño del texto del árbol. También puedes mantener pulsada la tecla Ctrl (Cmd en macOS) y usar la rueda sobre el árbol.",
+	"settings.syncButton": "Mostrar el botón de sincronización",
+	"settings.syncButtonHelp": "Muestra un botón Sincronizar en el extremo derecho de la barra de herramientas. Su icono indica si todo está sincronizado. Se oculta cuando la sincronización no está configurada en Joplin."
+}

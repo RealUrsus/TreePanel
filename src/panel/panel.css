@@ -459,7 +459,7 @@ mark {
 .ot-create { color: var(--joplin-color-hover, #7f6df2); }
 .ot-createplus { width: 13px; text-align: center; font-weight: 600; }
 .ot-boxsummary { padding: 0 4px; color: var(--joplin-color-faded, #999); font-size: 0.85em; }
-.ot-dialog-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 2px; }
+.ot-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding-top: 2px; }
 .ot-dialog-btn {
 	padding: 0.25em 0.9em;
 	border: 1px solid var(--joplin-divider-color, #888);

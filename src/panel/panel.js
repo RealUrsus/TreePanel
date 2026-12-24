@@ -2,20 +2,34 @@
 	const T = window.TreePanelLogic;
 	const app = document.getElementById('app');
 
+	// ---- language ---------------------------------------------------------
+	// The texts for Joplin's language: in the page when the panel is made, again
+	// with each whole tree (getTree), and in a `strings` message when the
+	// language is changed. Never write UI text here: use tr(key).
+	let i18n = null;
+	const tr = (key, vars) => i18n.tr(key, vars);
+	function useStrings(data) {
+		i18n = window.TreePanelI18n.translator(data);
+		document.documentElement.lang = i18n.langTag || 'en';
+	}
+	let shownStrings = app.dataset.strings || '';
+	try { useStrings(JSON.parse(shownStrings)); } catch (_e) { useStrings({}); } // the first getTree brings them
+
 	let state = { folders: [], notes: [], expanded: [], selected: '', nav: { back: false, forward: false }, sort: { mode: 'name-asc', field: 'name', desc: false, folders: 'name-asc' }, todos: { showCompleted: true, onTop: true } };
+	// [mode, label key]
 	const SORT_OPTIONS = [
-		['name-asc', 'Title (A to Z)'],
-		['name-desc', 'Title (Z to A)'],
-		['updated-desc', 'Modified time (new to old)'],
-		['updated-asc', 'Modified time (old to new)'],
-		['created-desc', 'Created time (new to old)'],
-		['created-asc', 'Created time (old to new)'],
+		['name-asc', 'sort.titleAsc'],
+		['name-desc', 'sort.titleDesc'],
+		['updated-desc', 'sort.modifiedDesc'],
+		['updated-asc', 'sort.modifiedAsc'],
+		['created-desc', 'sort.createdDesc'],
+		['created-asc', 'sort.createdAsc'],
 	];
-	// Notebooks have their own sort: [mode, label, tooltip].
+	// Notebooks have their own sort: [mode, label key, tooltip key].
 	const FOLDER_SORT_OPTIONS = [
-		['name-asc', 'Title (A to Z)', ''],
-		['name-desc', 'Title (Z to A)', ''],
-		['active-desc', 'Recently active', 'Notebooks with the most recently modified notes first (notes in sub-notebooks count too). Notebooks without notes go last.'],
+		['name-asc', 'sort.titleAsc', ''],
+		['name-desc', 'sort.titleDesc', ''],
+		['active-desc', 'sort.active', 'sort.activeHelp'],
 	];
 	let query = '';
 	let results = null; // ordered note ids from the search box, or null when search is off
@@ -152,15 +166,15 @@
 	// empty title. Shown as "Encrypted" with a lock, as Joplin does; they can't
 	// be renamed or moved until decryption finishes.
 	const isEncrypted = x => !!(x && x.encryption_applied);
-	const ENCRYPTED = 'Encrypted';
-	const displayTitle = x => (isEncrypted(x) ? ENCRYPTED : (x && x.title) || 'Untitled');
+	const titleOf = x => (x && x.title) || tr('common.untitled');
+	const displayTitle = x => (isEncrypted(x) ? tr('common.encrypted') : titleOf(x));
 	// Whether an item ({ kind, id, trash }) is not decrypted yet.
 	const encryptedItem = it => isEncrypted(itemData(it));
 	// Fills a row label for an encrypted item: lock icon and "Encrypted".
 	function fillEncrypted(span) {
 		span.classList.add('ot-encrypted');
 		span.appendChild(el('span', 'ot-lock', ICON.lock));
-		span.appendChild(document.createTextNode(ENCRYPTED));
+		span.appendChild(document.createTextNode(tr('common.encrypted')));
 	}
 
 	let fontSize = 13;
@@ -225,9 +239,12 @@
 		return e;
 	}
 
-	function iconButton(title, html, onClick) {
+	// Buttons with a fixed tooltip, and its key: see relabel().
+	const labelled = [];
+	// `key`: the tooltip's key; '' when the caller sets the tooltip itself.
+	function iconButton(key, html, onClick) {
 		const b = el('button', 'ot-iconbtn', html);
-		b.title = title;
+		if (key) { b.title = tr(key); labelled.push([b, key]); }
 		b.addEventListener('click', onClick);
 		return b;
 	}
@@ -240,7 +257,7 @@
 	// Filter box: narrows the tree by title, always visible.
 	const filter = el('input', 'ot-search');
 	filter.type = 'search';
-	filter.placeholder = 'Filter notes…';
+	filter.placeholder = tr('filter.notes');
 	// Short delay: with many notes a one-letter filter matches most of them, and
 	// rendering that on every key press makes typing lag.
 	const FILTER_DELAY = 150;
@@ -259,7 +276,7 @@
 	// text in all notebooks, as you type, and lists the results.
 	const search = el('input', 'ot-search ot-searchinput');
 	search.type = 'text';
-	search.placeholder = 'Search in all notes';
+	search.placeholder = tr('search.placeholder');
 	search.spellcheck = false;
 	let searchTimer;
 
@@ -321,8 +338,8 @@
 	viewSwitch.classList.add('ot-viewswitch');
 	viewSwitch.style.display = 'none';
 	header.appendChild(viewSwitch);
-	const backBtn = iconButton('Back', ICON.back, () => send({ name: 'navBack' }));
-	const fwdBtn = iconButton('Forward', ICON.forward, () => send({ name: 'navForward' }));
+	const backBtn = iconButton('toolbar.back', ICON.back, () => send({ name: 'navBack' }));
+	const fwdBtn = iconButton('toolbar.forward', ICON.forward, () => send({ name: 'navForward' }));
 	header.appendChild(backBtn);
 	header.appendChild(fwdBtn);
 	function renderNav() {
@@ -330,15 +347,15 @@
 		fwdBtn.disabled = !state.nav.forward;
 	}
 	const newButtons = [
-		iconButton('New note', ICON.newNote, () => send({ name: 'newNote' })),
-		iconButton('New to-do', ICON.newTodo, () => send({ name: 'newNote', todo: true })),
-		iconButton('New notebook', ICON.newFolder, () => send({ name: 'newFolder' })),
+		iconButton('toolbar.newNote', ICON.newNote, () => send({ name: 'newNote' })),
+		iconButton('toolbar.newTodo', ICON.newTodo, () => send({ name: 'newNote', todo: true })),
+		iconButton('toolbar.newNotebook', ICON.newFolder, () => send({ name: 'newFolder' })),
 	];
 	newButtons.forEach(b => header.appendChild(b));
 	// Tags view: New tag (makes "Untitled tag" in the tree and opens its name
 	// box) and the empty-tags switch, in place of the three above.
-	const newTagBtn = iconButton('New tag', ICON.newTag, newTag);
-	const emptyTagsBtn = iconButton('Hide empty tags', ICON.emptyTags, () => {
+	const newTagBtn = iconButton('toolbar.newTag', ICON.newTag, newTag);
+	const emptyTagsBtn = iconButton('', ICON.emptyTags, () => {
 		const value = !showEmptyTags();
 		state.tagsView = Object.assign({}, state.tagsView, { showEmpty: value });
 		hold('showEmptyTags', d => { if (d.tagsView) d.tagsView = Object.assign({}, d.tagsView, { showEmpty: value }); },
@@ -349,7 +366,7 @@
 	});
 	header.appendChild(newTagBtn);
 	header.appendChild(emptyTagsBtn);
-	const sortBtn = iconButton('Change sort order', ICON.sort, e => {
+	const sortBtn = iconButton('', ICON.sort, e => {
 		e.stopPropagation();
 		toggleSortMenu();
 	});
@@ -357,13 +374,13 @@
 	// "All" means every node: notebooks, Recent, the Trash and its notebooks.
 	// In Tags view both act on the tags only; in Notebooks view the tags keep theirs.
 	const isTagKey = k => k.startsWith('tag:');
-	header.appendChild(iconButton('Collapse all', ICON.collapse, () => {
+	header.appendChild(iconButton('toolbar.collapseAll', ICON.collapse, () => {
 		const tags = tagMode();
 		for (const k of Array.from(expanded)) if (isTagKey(k) === tags) expanded.delete(k);
 		persistExpanded();
 		render();
 	}));
-	header.appendChild(iconButton('Expand all', ICON.expand, () => {
+	header.appendChild(iconButton('toolbar.expandAll', ICON.expand, () => {
 		if (tagMode()) {
 			tagEntries.forEach(e => { if (e.notes.length) expanded.add(tagKey(e.tag.id)); });
 			persistExpanded();
@@ -394,33 +411,30 @@
 	conflictBtn.classList.add('ot-sync', 'ot-sync-conflict');
 	conflictBtn.style.display = 'none';
 	header.appendChild(conflictBtn);
-	const syncBtn = iconButton('Synchronise', ICON.syncPending, () => send({ name: 'synchronize' }));
+	const syncBtn = iconButton('', ICON.syncPending, () => send({ name: 'synchronize' }));
 	syncBtn.classList.add('ot-sync');
 	header.appendChild(syncBtn);
 
-	const plural = (n, word) => n + ' ' + (n === 1 ? word : word + 's');
 	function renderConflicts(c) {
 		const total = c ? c.notes + c.attachments : 0;
 		conflictBtn.style.display = total ? '' : 'none';
 		if (!total) { firstConflict = ''; return; }
-		const lines = ['Synchronisation conflicts'];
-		const more = (shown, count) => { if (count > shown) lines.push('  … and ' + (count - shown) + ' more'); };
+		const lines = [tr('conflicts.title')];
+		const more = (shown, count) => { if (count > shown) lines.push('  ' + tr('conflicts.more', { n: count - shown })); };
 		if (c.notes) {
-			lines.push('', plural(c.notes, 'note') + ' changed on two devices:');
-			for (const it of c.noteItems) lines.push('  • ' + (it.title || 'Untitled') + (it.folder ? ' (' + it.folder + ')' : '') + (it.hasOriginal ? '' : ' (original note is gone)'));
+			lines.push('', tr('conflicts.notes', { n: c.notes }));
+			for (const it of c.noteItems) lines.push('  • ' + titleOf(it) + (it.folder ? ' (' + it.folder + ')' : '') + (it.hasOriginal ? '' : ' ' + tr('conflicts.originalGone')));
 			more(c.noteItems.length, c.notes);
-			lines.push('Joplin kept your local version as a copy in its Conflicts folder.',
-				'Compare it with the note, copy what you need, then delete the copy.');
+			lines.push(tr('conflicts.notesHelp'));
 		}
 		if (c.attachments) {
-			lines.push('', plural(c.attachments, 'attachment conflict') + ':');
-			for (const it of c.attachmentItems) lines.push('  • ' + (it.title || 'Untitled'));
+			lines.push('', tr('conflicts.attachments', { n: c.attachments }));
+			for (const it of c.attachmentItems) lines.push('  • ' + titleOf(it));
 			more(c.attachmentItems.length, c.attachments);
-			lines.push('Each is a note in the "Conflicts (attachments)" notebook holding',
-				'the other version of the file. Keep the one you want, then delete the note.');
+			lines.push(tr('conflicts.attachmentsHelp', { folder: c.attachmentsFolder }));
 		}
 		firstConflict = (c.noteItems[0] || c.attachmentItems[0] || {}).id || '';
-		lines.push('', 'Click to open the first one');
+		lines.push('', tr('conflicts.click'));
 		conflictBtn.title = lines.join('\n');
 	}
 	let syncIconShown = '';
@@ -433,18 +447,18 @@
 		syncBtn.classList.toggle('ot-sync-error', status === 'error');
 		syncBtn.classList.toggle('ot-sync-pending', status === 'pending');
 		syncBtn.classList.toggle('ot-sync-running', status === 'syncing');
-		const label = s.syncing ? 'Synchronising…'
-			: status === 'synced' ? 'Everything is synchronised'
-				: status === 'error' ? 'The last synchronisation failed'
-					: 'Not synchronised';
-		const last = s.last ? new Date(s.last).toLocaleString() : 'unknown';
-		syncBtn.title = label + '\nLast successful synchronisation: ' + last + (s.syncing ? '' : '\nClick to synchronise');
+		const label = tr(s.syncing ? 'sync.running'
+			: status === 'synced' ? 'sync.synced'
+				: status === 'error' ? 'sync.failed'
+					: 'sync.pending');
+		const last = s.last ? new Date(s.last).toLocaleString(i18n.localeTag) : tr('sync.lastUnknown');
+		syncBtn.title = label + '\n' + tr('sync.last', { time: last }) + (s.syncing ? '' : '\n' + tr('sync.click'));
 	}
 	renderSync(null);
 	const searchBar = el('div', 'ot-searchwrap ot-searchbar');
 	const searchRow = el('div', 'ot-searchrow');
 	const searchIcon = el('span', 'ot-searchicon', ICON.search);
-	const clearBtn = iconButton('Clear search', ICON.close, () => {
+	const clearBtn = iconButton('search.clear', ICON.close, () => {
 		clearSearch();
 		search.focus();
 	});
@@ -476,8 +490,8 @@
 			menu.appendChild(el('div', 'ot-menuhead', heading));
 			for (const [mode, label, tip] of options) {
 				const item = el('div', 'ot-menuitem ot-radio' + (mode === current ? ' ot-checked' : ''));
-				item.textContent = label;
-				if (tip) item.title = tip;
+				item.textContent = tr(label);
+				if (tip) item.title = tr(tip);
 				item.addEventListener('click', () => {
 					menu.style.display = 'none';
 					if (mode !== current) send({ name: message, mode });
@@ -486,13 +500,13 @@
 			}
 			menu.appendChild(el('div', 'ot-ctxsep'));
 		};
-		if (!tagMode()) group('Notebooks', FOLDER_SORT_OPTIONS, folderSortMode(), 'setFolderSort');
-		group('Notes', SORT_OPTIONS, state.sort.mode, 'setSort');
+		if (!tagMode()) group(tr('sort.notebooks'), FOLDER_SORT_OPTIONS, folderSortMode(), 'setFolderSort');
+		group(tr('sort.notes'), SORT_OPTIONS, state.sort.mode, 'setSort');
 		// Joplin's two to-do options, as in its View menu. Applied at once here;
 		// the plugin saves them and sends the tree again.
-		for (const [key, label] of [['showCompleted', 'Show completed to-dos'], ['onTop', 'Uncompleted to-dos on top']]) {
+		for (const [key, label] of [['showCompleted', 'todos.showCompleted'], ['onTop', 'todos.onTop']]) {
 			const item = el('div', 'ot-menuitem ot-check' + (state.todos[key] ? ' ot-checked' : ''));
-			item.textContent = label;
+			item.textContent = tr(label);
 			item.addEventListener('click', () => {
 				menu.style.display = 'none';
 				const value = !state.todos[key];
@@ -509,12 +523,12 @@
 	document.addEventListener('click', () => { menu.style.display = 'none'; });
 
 	const folderSortMode = () => (state.sort && state.sort.folders) || 'name-asc';
-	const optionLabel = (options, mode) => { const o = options.find(x => x[0] === mode); return o ? o[1] : ''; };
+	const optionLabel = (options, mode) => { const o = options.find(x => x[0] === mode); return o ? tr(o[1]) : ''; };
 	// The sort button names both choices once notebooks are not on the default.
 	function renderSortTitle() {
 		const folders = folderSortMode();
-		sortBtn.title = folders === 'name-asc' ? 'Change sort order'
-			: 'Notebooks: ' + optionLabel(FOLDER_SORT_OPTIONS, folders) + ' · Notes: ' + optionLabel(SORT_OPTIONS, state.sort.mode);
+		sortBtn.title = folders === 'name-asc' ? tr('toolbar.sort')
+			: tr('toolbar.sortBoth', { notebooks: optionLabel(FOLDER_SORT_OPTIONS, folders), notes: optionLabel(SORT_OPTIONS, state.sort.mode) });
 	}
 
 	// ---- right-click menu, rename and delete -----------------------------
@@ -554,83 +568,83 @@
 		if (item.kind === 'tag') {
 			// Rename is Joplin's own prompt (a new tag is named in the tree, see
 			// newTag); Delete removes the tag from every note (asks first).
-			add(ICON.rename, 'Rename…', '', () => send({ name: 'renameTag', id: item.id }));
-			add(ICON.trash, 'Delete…', 'ot-danger', () => send({ name: 'deleteTag', id: item.id }));
+			add(ICON.rename, tr('menu.rename'), '', () => send({ name: 'renameTag', id: item.id }));
+			add(ICON.trash, tr('menu.deleteTag'), 'ot-danger', () => send({ name: 'deleteTag', id: item.id }));
 			placeMenu(x, y);
 			return;
 		}
 		if (item.kind === 'trash') {
-			add(ICON.trash, 'Empty trash…', 'ot-danger', () => send({ name: 'emptyTrash' }));
+			add(ICON.trash, tr('menu.emptyTrash'), 'ot-danger', () => send({ name: 'emptyTrash' }));
 			placeMenu(x, y);
 			return;
 		}
 		if (item.trash) {
 			// Trashed items: only what Joplin's Trash offers.
 			const one = [{ kind: item.kind, id: item.id }];
-			add(ICON.restore, 'Restore', '', () => send({ name: 'restore', items: one }));
-			add(ICON.trash, 'Delete permanently…', 'ot-danger', () => send({ name: 'deletePermanently', items: one }));
+			add(ICON.restore, tr('menu.restore'), '', () => send({ name: 'restore', items: one }));
+			add(ICON.trash, tr('menu.deleteForever'), 'ot-danger', () => send({ name: 'deletePermanently', items: one }));
 			placeMenu(x, y);
 			return;
 		}
 		const data = itemData(item);
 		const encrypted = isEncrypted(data);
 		if (item.kind === 'folder') {
-			add(ICON.newNote, 'New note', '', () => {
+			add(ICON.newNote, tr('toolbar.newNote'), '', () => {
 				expanded.add(item.id);
 				persistExpanded();
 				send({ name: 'newNoteIn', id: item.id });
 			});
-			add(ICON.newTodo, 'New to-do', '', () => {
+			add(ICON.newTodo, tr('toolbar.newTodo'), '', () => {
 				expanded.add(item.id);
 				persistExpanded();
 				send({ name: 'newNoteIn', id: item.id, todo: true });
 			});
-			add(ICON.newSub, 'New sub-notebook…', '', () => {
+			add(ICON.newSub, tr('menu.newSubNotebook'), '', () => {
 				expanded.add(item.id);
 				persistExpanded();
 				send({ name: 'newSubFolder', id: item.id });
 			});
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			// Joplin's notebook dialog: title, icon and parent.
-			if (!encrypted) add(ICON.editFolder, 'Edit notebook…', '', () => send({ name: 'editFolder', id: item.id }));
+			if (!encrypted) add(ICON.editFolder, tr('menu.editNotebook'), '', () => send({ name: 'editFolder', id: item.id }));
 		}
 		const one = [{ kind: item.kind, id: item.id }];
 		if (item.kind === 'note') {
-			if (!encrypted) add(ICON.newWindow, 'Open in new window', '', () => send({ name: 'openInNewWindow', id: item.id }));
+			if (!encrypted) add(ICON.newWindow, tr('menu.newWindow'), '', () => send({ name: 'openInNewWindow', id: item.id }));
 			// Joplin's toggle: starts external editing, or stops it if it runs.
-			if (!encrypted) add(ICON.external, 'Toggle external editing', '', () => send({ name: 'externalEdit', id: item.id }));
+			if (!encrypted) add(ICON.external, tr('menu.externalEdit'), '', () => send({ name: 'externalEdit', id: item.id }));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 		}
 		// Not decrypted yet: no title to edit, and Joplin can't save it elsewhere.
 		if (!encrypted) {
-			add(ICON.rename, 'Rename…', '', () => startRename(item, row));
-			add(ICON.move, 'Move to notebook…', '', () => openMovePicker(one));
+			add(ICON.rename, tr('menu.rename'), '', () => startRename(item, row));
+			add(ICON.move, tr('menu.move'), '', () => openMovePicker(one));
 		}
 		if (item.kind === 'note') {
 			if (!encrypted) {
-				add(ICON.duplicate, 'Duplicate', '', () => send({ name: 'duplicateNotes', ids: [item.id] }));
-				add(ICON.switchType, data && data.is_todo ? 'Switch to note' : 'Switch to to-do', '', () => send({ name: 'toggleNoteType', ids: [item.id] }));
+				add(ICON.duplicate, tr('menu.duplicate'), '', () => send({ name: 'duplicateNotes', ids: [item.id] }));
+				add(ICON.switchType, data && data.is_todo ? tr('menu.toNote') : tr('menu.toTodo'), '', () => send({ name: 'toggleNoteType', ids: [item.id] }));
 			}
-			if (!encrypted) add(ICON.tag, 'Tags', '', () => openTags([item.id]));
+			if (!encrypted) add(ICON.tag, tr('menu.tags', { n: 1 }), '', () => openTags([item.id]));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, [item.id]);
-			if (!encrypted) add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'note', [item.id], () => showContextMenu(x, y, item, row)));
-			if (!encrypted) add(ICON.info, 'Note properties…', '', () => send({ name: 'noteProperties', id: item.id }));
+			if (!encrypted) add(ICON.exportIt, tr('menu.export'), 'ot-submenu', () => showExportMenu(x, y, 'note', [item.id], () => showContextMenu(x, y, item, row)));
+			if (!encrypted) add(ICON.info, tr('menu.noteProperties'), '', () => send({ name: 'noteProperties', id: item.id }));
 		} else if (!encrypted) {
-			add(ICON.exportIt, 'Export', 'ot-submenu', () => showExportMenu(x, y, 'folder', [item.id], () => showContextMenu(x, y, item, row)));
+			add(ICON.exportIt, tr('menu.export'), 'ot-submenu', () => showExportMenu(x, y, 'folder', [item.id], () => showContextMenu(x, y, item, row)));
 		}
 		if (state.favorites) ctx.appendChild(el('div', 'ot-ctxsep'));
 		addFavoriteItem(add, item);
 		// A favorite row: Delete would mean the target, so only the favorite goes.
-		if (!item.favRoot) add(ICON.trash, 'Delete', 'ot-danger', () => send({ name: 'delete', items: one }));
+		if (!item.favRoot) add(ICON.trash, tr('menu.delete'), 'ot-danger', () => send({ name: 'delete', items: one }));
 		placeMenu(x, y);
 	}
 
 	// "Add to Favorites" or "Remove from Favorites", when Favorites are shown.
 	function addFavoriteItem(add, item) {
 		if (!state.favorites) return;
-		if (item.favRoot || favSet.has(item.id)) add(ICON.starOff, 'Remove from Favorites', '', () => send({ name: 'favRemove', ids: [item.id] }));
-		else add(ICON.star, 'Add to Favorites', '', () => send({ name: 'favAdd', items: [{ kind: item.kind, id: item.id }] }));
+		if (item.favRoot || favSet.has(item.id)) add(ICON.starOff, tr('menu.removeFavorite'), '', () => send({ name: 'favRemove', ids: [item.id] }));
+		else add(ICON.star, tr('menu.addFavorite'), '', () => send({ name: 'favAdd', items: [{ kind: item.kind, id: item.id }] }));
 	}
 
 	// Joplin's external link: opens the note from another application.
@@ -641,16 +655,16 @@
 	function addCopyItems(add, noteIds) {
 		const n = noteIds.length;
 		const copy = text => { if (text) send({ name: 'copyText', text }); };
-		add(ICON.link, n === 1 ? 'Copy Markdown link' : 'Copy ' + n + ' Markdown links', '', () => copy(linksTo(noteIds)));
-		add(ICON.link, n === 1 ? 'Copy external link' : 'Copy ' + n + ' external links', '', () => copy(externalLinks(noteIds)));
+		add(ICON.link, tr('menu.copyMarkdownLink', { n }), '', () => copy(linksTo(noteIds)));
+		add(ICON.link, tr('menu.copyExternalLink', { n }), '', () => copy(externalLinks(noteIds)));
 	}
 
-	// Export formats, with Joplin's names. Notes: exportPdf asks for the file
+	// Export formats ([format, label key]), with Joplin's names. Notes: exportPdf asks for the file
 	// itself; the others go to a folder the plugin asks for. JEX is a single
 	// file, which Joplin's exportNotes command can't write: notebooks only.
 	const EXPORT_FORMATS = {
-		note: [['pdf', 'PDF - PDF File…'], ['md', 'MD - Markdown'], ['md_frontmatter', 'MD - Markdown + Front Matter'], ['html', 'HTML - HTML Directory'], ['raw', 'RAW - Joplin Export Directory']],
-		folder: [['jex', 'JEX - Joplin Export File'], ['md', 'MD - Markdown'], ['md_frontmatter', 'MD - Markdown + Front Matter'], ['html', 'HTML - HTML Directory'], ['raw', 'RAW - Joplin Export Directory']],
+		note: [['pdf', 'export.pdf'], ['md', 'export.md'], ['md_frontmatter', 'export.mdFrontMatter'], ['html', 'export.html'], ['raw', 'export.raw']],
+		folder: [['jex', 'export.jex'], ['md', 'export.md'], ['md_frontmatter', 'export.mdFrontMatter'], ['html', 'export.html'], ['raw', 'export.raw']],
 	};
 
 	// The Export submenu, drawn in place of the menu (the panel is usually too
@@ -658,14 +672,13 @@
 	function showExportMenu(x, y, kind, ids, back) {
 		closeContextMenu();
 		const add = menuAdder();
-		const what = kind === 'note' ? (ids.length === 1 ? 'note' : ids.length + ' notes') : (ids.length === 1 ? 'notebook' : ids.length + ' notebooks');
-		ctx.appendChild(el('div', 'ot-ctxtitle', 'Export ' + what + ' as'));
+		ctx.appendChild(el('div', 'ot-ctxtitle', tr(kind === 'note' ? 'menu.exportNotesAs' : 'menu.exportNotebooksAs', { n: ids.length })));
 		for (const [format, label] of EXPORT_FORMATS[kind]) {
-			add(ICON.exportIt, label, '', () => send({ name: kind === 'note' ? 'exportNotes' : 'exportFolders', ids, format }));
+			add(ICON.exportIt, tr(label), '', () => send({ name: kind === 'note' ? 'exportNotes' : 'exportFolders', ids, format }));
 		}
 		if (back) {
 			ctx.appendChild(el('div', 'ot-ctxsep'));
-			add(ICON.back2, 'Back', '', back);
+			add(ICON.back2, tr('menu.back'), '', back);
 		}
 		placeMenu(x, y);
 	}
@@ -677,12 +690,12 @@
 		const noteIds = items.filter(it => it.kind === 'note').map(it => it.id);
 		const add = menuAdder();
 		const n = items.length;
-		ctx.appendChild(el('div', 'ot-ctxtitle', n + ' selected'));
+		ctx.appendChild(el('div', 'ot-ctxtitle', tr('menu.selected', { n })));
 		if (items.some(it => it.trash)) {
 			// A multiselection never mixes trashed and other items (see toggleMulti).
 			const refs = items.map(it => ({ kind: it.kind, id: it.id }));
-			add(ICON.restore, 'Restore ' + n + ' items', '', () => send({ name: 'restore', items: refs }));
-			add(ICON.trash, 'Delete ' + n + ' items permanently…', 'ot-danger', () => send({ name: 'deletePermanently', items: refs }));
+			add(ICON.restore, tr('menu.restoreItems', { n }), '', () => send({ name: 'restore', items: refs }));
+			add(ICON.trash, tr('menu.deleteItemsForever', { n }), 'ot-danger', () => send({ name: 'deletePermanently', items: refs }));
 			placeMenu(x, y);
 			return;
 		}
@@ -690,31 +703,30 @@
 		const plain = items.filter(it => !encryptedItem(it));
 		const plainNotes = plain.filter(it => it.kind === 'note').map(it => it.id);
 		const plainFolders = plain.filter(it => it.kind === 'folder').map(it => it.id);
-		const notes = k => (k === 1 ? 'note' : k + ' notes');
 		if (noteIds.length) {
 			if (plainNotes.length) {
-				add(ICON.duplicate, 'Duplicate ' + notes(plainNotes.length), '', () => send({ name: 'duplicateNotes', ids: plainNotes }));
-				add(ICON.switchType, 'Switch between note and to-do', '', () => send({ name: 'toggleNoteType', ids: plainNotes }));
+				add(ICON.duplicate, tr('menu.duplicateNotes', { n: plainNotes.length }), '', () => send({ name: 'duplicateNotes', ids: plainNotes }));
+				add(ICON.switchType, tr('menu.switchType'), '', () => send({ name: 'toggleNoteType', ids: plainNotes }));
 			}
-			if (plainNotes.length) add(ICON.tag, plainNotes.length === 1 ? 'Tags' : 'Tags of ' + plainNotes.length + ' notes', '', () => openTags(plainNotes));
+			if (plainNotes.length) add(ICON.tag, tr('menu.tags', { n: plainNotes.length }), '', () => openTags(plainNotes));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, noteIds);
 		}
 		// One kind at a time: Joplin exports notes and notebooks with different commands.
 		const reopen = () => showMultiMenu(x, y);
-		if (plainNotes.length) add(ICON.exportIt, 'Export ' + notes(plainNotes.length), 'ot-submenu', () => showExportMenu(x, y, 'note', plainNotes, reopen));
-		if (plainFolders.length) add(ICON.exportIt, 'Export ' + (plainFolders.length === 1 ? 'notebook' : plainFolders.length + ' notebooks'), 'ot-submenu', () => showExportMenu(x, y, 'folder', plainFolders, reopen));
-		if (plain.length) add(ICON.move, 'Move ' + plain.length + ' items to notebook…', '', () => openMovePicker(plain));
+		if (plainNotes.length) add(ICON.exportIt, tr('menu.exportNotes', { n: plainNotes.length }), 'ot-submenu', () => showExportMenu(x, y, 'note', plainNotes, reopen));
+		if (plainFolders.length) add(ICON.exportIt, tr('menu.exportNotebooks', { n: plainFolders.length }), 'ot-submenu', () => showExportMenu(x, y, 'folder', plainFolders, reopen));
+		if (plain.length) add(ICON.move, tr('menu.moveItems', { n: plain.length }), '', () => openMovePicker(plain));
 		if (state.favorites) ctx.appendChild(el('div', 'ot-ctxsep'));
 		if (items[0].favRoot) {
 			// Favorite rows (never mixed with others, see groupOf): only the favorites go.
-			add(ICON.starOff, 'Remove ' + n + ' from Favorites', '', () => send({ name: 'favRemove', ids: items.map(it => it.id) }));
+			add(ICON.starOff, tr('menu.removeFavorites', { n }), '', () => send({ name: 'favRemove', ids: items.map(it => it.id) }));
 			placeMenu(x, y);
 			return;
 		}
 		const toAdd = state.favorites ? items.filter(it => !favSet.has(it.id)) : [];
-		if (toAdd.length) add(ICON.star, 'Add ' + (toAdd.length === 1 ? '1 item' : toAdd.length + ' items') + ' to Favorites', '', () => send({ name: 'favAdd', items: toAdd.map(it => ({ kind: it.kind, id: it.id })) }));
-		add(ICON.trash, 'Delete ' + n + ' items', 'ot-danger', () => send({ name: 'delete', items: items.map(it => ({ kind: it.kind, id: it.id })) }));
+		if (toAdd.length) add(ICON.star, tr('menu.addFavorites', { n: toAdd.length }), '', () => send({ name: 'favAdd', items: toAdd.map(it => ({ kind: it.kind, id: it.id })) }));
+		add(ICON.trash, tr('menu.deleteItems', { n }), 'ot-danger', () => send({ name: 'delete', items: items.map(it => ({ kind: it.kind, id: it.id })) }));
 		placeMenu(x, y);
 	}
 
@@ -728,17 +740,17 @@
 		// "Top level" only makes sense when only notebooks move.
 		const isFolder = items.every(it => it.kind === 'folder');
 		const order = []; // notebooks in tree order, with their depth
-		if (isFolder) order.push({ folder: { id: '', title: 'Top level' }, depth: 0 });
+		if (isFolder) order.push({ folder: { id: '', title: tr('move.topLevel') }, depth: 0 });
 		const walk = (nodes, depth) => nodes.forEach(n => { order.push({ folder: n.folder, depth }); walk(n.folders, depth + 1); });
 		walk(tree.roots, isFolder ? 1 : 0);
 		const disabled = e => !T.canDrop(tree, items, e.folder.id);
 
 		const modal = el('div', 'ot-modal');
 		const dialog = el('div', 'ot-dialog');
-		dialog.appendChild(el('div', 'ot-dialog-title', picked.length > 1 ? 'Move ' + picked.length + ' items to…' : isFolder ? 'Move notebook to…' : 'Move to notebook'));
+		dialog.appendChild(el('div', 'ot-dialog-title', picked.length > 1 ? tr('move.items', { n: picked.length }) : isFolder ? tr('move.notebook') : tr('move.note')));
 		const input = el('input', 'ot-dialog-input');
 		input.type = 'text';
-		input.placeholder = 'Type to filter notebooks…';
+		input.placeholder = tr('move.filter');
 		const list = el('div', 'ot-dialog-list');
 		dialog.appendChild(input);
 		dialog.appendChild(list);
@@ -758,7 +770,7 @@
 			shown = order.filter(e => !q || displayTitle(e.folder).toLowerCase().includes(q));
 			active = Math.max(0, shown.findIndex(e => !disabled(e)));
 			list.textContent = '';
-			if (!shown.length) list.appendChild(el('div', 'ot-empty', 'No matching notebooks'));
+			if (!shown.length) list.appendChild(el('div', 'ot-empty', tr('move.none')));
 			shown.forEach((entry, i) => {
 				const row = el('div', 'ot-pick' + (disabled(entry) ? ' ot-disabled' : '') + (i === active ? ' ot-active' : ''));
 				row.style.paddingLeft = (0.5 + (q ? 0 : entry.depth) * 1.1) + 'em';
@@ -828,15 +840,15 @@
 
 			const modal = el('div', 'ot-modal');
 			const dialog = el('div', 'ot-dialog ot-tagsbox');
-			dialog.appendChild(el('div', 'ot-dialog-title', total > 1 ? 'Tags of ' + total + ' notes' : 'Tags'));
+			dialog.appendChild(el('div', 'ot-dialog-title', tr('menu.tags', { n: total })));
 			const input = el('input', 'ot-dialog-input');
 			input.type = 'text';
-			input.placeholder = 'Filter tags, or type a new one…';
+			input.placeholder = tr('tagsBox.filter');
 			const summary = el('div', 'ot-boxsummary');
 			const list = el('div', 'ot-dialog-list ot-checklist');
 			const buttons = el('div', 'ot-dialog-buttons');
-			const cancelBtn = el('button', 'ot-dialog-btn', 'Cancel');
-			const okBtn = el('button', 'ot-dialog-btn ot-primary', 'OK');
+			const cancelBtn = el('button', 'ot-dialog-btn', tr('common.cancel'));
+			const okBtn = el('button', 'ot-dialog-btn ot-primary', tr('common.ok'));
 			buttons.appendChild(cancelBtn);
 			buttons.appendChild(okBtn);
 			[input, summary, list, buttons].forEach(n => dialog.appendChild(n));
@@ -866,7 +878,7 @@
 			const drawSummary = () => {
 				const on = rows.filter(r => r.state === 'all').length + created.filter(c => c.state === 'all').length;
 				const some = rows.filter(r => r.state === 'some').length;
-				summary.textContent = plural(rows.length + created.length, 'tag') + ' · ' + on + ' ticked' + (some ? ' · ' + some + ' on some notes' : '');
+				summary.textContent = tr('tagsBox.tags', { n: rows.length + created.length }) + ' · ' + tr('tagsBox.ticked', { n: on }) + (some ? ' · ' + tr('tagsBox.some', { n: some }) : '');
 			};
 			const checkRow = (item, i) => {
 				const row = el('label', 'ot-tagcheck' + (i === active ? ' ot-active' : '') + (item.id ? '' : ' ot-newtag'));
@@ -879,7 +891,7 @@
 				const label = el('span', 'ot-checklabel');
 				label.textContent = item.title;
 				row.appendChild(label);
-				if (!item.id) row.appendChild(el('span', 'ot-checknote', 'new'));
+				if (!item.id) row.appendChild(el('span', 'ot-checknote', tr('tagsBox.new')));
 				row.addEventListener('mousedown', e => e.preventDefault()); // keeps the focus in the field
 				row.addEventListener('click', e => { e.preventDefault(); toggle(item); });
 				return row;
@@ -898,14 +910,14 @@
 				});
 				if (active >= shown.length) active = shown.length - 1;
 				list.textContent = '';
-				if (!shown.length) list.appendChild(el('div', 'ot-empty', rows.length ? 'No matching tags' : 'No tags yet'));
+				if (!shown.length) list.appendChild(el('div', 'ot-empty', rows.length ? tr('tags.noMatches') : tr('tags.none')));
 				shown.forEach((s, i) => {
 					if (i === split) list.appendChild(el('div', 'ot-checksep'));
 					if (s.create) {
 						const row = el('div', 'ot-tagcheck ot-create' + (i === active ? ' ot-active' : ''));
 						row.appendChild(el('span', 'ot-createplus', '+'));
 						const label = el('span', 'ot-checklabel');
-						label.textContent = 'Create tag "' + s.create + '"';
+						label.textContent = tr('tagsBox.create', { title: s.create });
 						row.appendChild(label);
 						row.addEventListener('mousedown', e => e.preventDefault());
 						row.addEventListener('click', () => create(s.create));
@@ -1264,7 +1276,7 @@
 		if (isEncrypted(note)) {
 			fillEncrypted(text);
 		} else {
-			let label = note.title || 'Untitled';
+			let label = titleOf(note);
 			if (note.is_todo) label = (note.todo_completed ? '☑ ' : '☐ ') + label;
 			fillLabel(text, label, tag ? '' : undefined); // "Filter tags…" matches tag names only
 			if (note.is_todo && note.todo_completed) text.classList.add('ot-done');
@@ -1361,7 +1373,7 @@
 		row.appendChild(el('span', 'ot-chevron', ICON.chevron));
 		if (iconsOn) row.appendChild(inTrash ? folderIconBox(DEFAULT_ICON) : folderIcon(node.folder));
 		const text = el('span', 'ot-label');
-		if (isEncrypted(node.folder)) fillEncrypted(text); else fillLabel(text, node.folder.title || 'Untitled');
+		if (isEncrypted(node.folder)) fillEncrypted(text); else fillLabel(text, titleOf(node.folder));
 		row.appendChild(text);
 
 		// Right-aligned like Joplin's sidebar; empty notebooks show no number.
@@ -1399,7 +1411,7 @@
 		const empty = !trashTree.roots.length && !trashTree.rootNotes.length;
 		row.appendChild(el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron));
 		row.appendChild(el('span', 'ot-foldericon ot-trashicon', ICON.trash));
-		row.appendChild(el('span', 'ot-label', 'Trash'));
+		row.appendChild(el('span', 'ot-label', tr('tree.trash')));
 		const n = showCounts ? state.trash.notes.length : 0;
 		if (n) row.appendChild(el('span', 'ot-count', String(n)));
 		markRow(row, { kind: 'trash', id: TRASH_ID });
@@ -1426,8 +1438,8 @@
 		const empty = !favList.length;
 		row.appendChild(el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron));
 		row.appendChild(el('span', 'ot-foldericon ot-favicon', ICON.star));
-		row.appendChild(el('span', 'ot-label', 'Favorites'));
-		row.title = empty ? 'Right-click a note or notebook > Add to Favorites, or drop it here' : '';
+		row.appendChild(el('span', 'ot-label', tr('tree.favorites')));
+		row.title = empty ? tr('tree.favoritesHelp') : '';
 		item.appendChild(row);
 		if (isOpen && !empty) {
 			const children = el('div', 'ot-children');
@@ -1451,7 +1463,7 @@
 		const empty = !recentList.length;
 		row.appendChild(el('span', 'ot-chevron' + (empty ? ' ot-spacer' : ''), empty ? '' : ICON.chevron));
 		row.appendChild(el('span', 'ot-foldericon ot-recenticon', ICON.recent));
-		row.appendChild(el('span', 'ot-label', 'Recent'));
+		row.appendChild(el('span', 'ot-label', tr('tree.recent')));
 		item.appendChild(row);
 		if (isOpen && !empty) {
 			const children = el('div', 'ot-children');
@@ -1475,7 +1487,7 @@
 		row.appendChild(el('span', 'ot-chevron' + (n ? '' : ' ot-spacer'), n ? ICON.chevron : ''));
 		row.appendChild(el('span', 'ot-foldericon ot-tagicon', ICON.tag));
 		const text = el('span', 'ot-label');
-		fillLabel(text, entry.tag.title || 'Untitled');
+		fillLabel(text, titleOf(entry.tag));
 		row.appendChild(text);
 		if (n && showCounts) row.appendChild(el('span', 'ot-count', String(n)));
 		markRow(row, { kind: 'tag', id });
@@ -1497,28 +1509,28 @@
 		for (const t of c.tags) {
 			const chip = el('span', 'ot-chip');
 			chip.appendChild(el('span', 'ot-chiplabel'));
-			chip.firstChild.textContent = t.title || 'Untitled';
+			chip.firstChild.textContent = titleOf(t);
 			const x = el('button', 'ot-chipx', ICON.close);
-			x.title = 'Remove from the search';
+			x.title = tr('tags.unpick');
 			x.addEventListener('click', e => { e.stopPropagation(); togglePick(t.id); });
 			chip.appendChild(x);
 			strip.appendChild(chip);
 		}
-		const mode = el('button', 'ot-chipmode', pickMode === 'and' ? 'AND' : 'OR');
-		mode.title = pickMode === 'and' ? 'Notes with all of these tags. Click for notes with any of them.' : 'Notes with any of these tags. Click for notes with all of them.';
+		const mode = el('button', 'ot-chipmode', tr(pickMode === 'and' ? 'tags.and' : 'tags.or'));
+		mode.title = tr(pickMode === 'and' ? 'tags.andHelp' : 'tags.orHelp');
 		mode.addEventListener('click', e => { e.stopPropagation(); pickMode = pickMode === 'and' ? 'or' : 'and'; render(); });
 		strip.appendChild(mode);
-		strip.appendChild(el('span', 'ot-chipcount', plural(c.count, 'note')));
+		strip.appendChild(el('span', 'ot-chipcount', tr('count.notes', { n: c.count })));
 		box.appendChild(strip);
 		for (const g of c.groups) {
 			const group = el('div', 'ot-item ot-taggroup');
 			const head = el('div', 'ot-grouphead');
-			head.textContent = g.tags.map(t => t.title || 'Untitled').join(' and ');
+			head.textContent = i18n.and(g.tags.map(titleOf));
 			group.appendChild(head);
 			const children = el('div', 'ot-children');
 			const key = 'res:' + (pickMode === 'and' ? 'and' : g.tags[0].id);
 			g.notes.forEach(note => children.appendChild(noteRow(note, false, false, undefined, key)));
-			if (!g.notes.length) children.appendChild(el('div', 'ot-empty', 'No notes'));
+			if (!g.notes.length) children.appendChild(el('div', 'ot-empty', tr('tags.noNotes')));
 			group.appendChild(children);
 			box.appendChild(group);
 		}
@@ -1526,11 +1538,11 @@
 	}
 
 	function renderTags(wrap) {
-		if (!state.tags) { wrap.appendChild(el('div', 'ot-empty', 'Loading tags…')); return; }
+		if (!state.tags) { wrap.appendChild(el('div', 'ot-empty', tr('tags.loading'))); return; }
 		if (tagPick.length >= 2) wrap.appendChild(combinedItem(T.combineTags(tagEntries, tagPick, pickMode)));
 		const shown = T.filterTags(tagEntries, query);
 		shown.forEach(e => wrap.appendChild(tagItem(e)));
-		if (!shown.length) wrap.appendChild(el('div', 'ot-empty', query.trim() ? 'No matching tags' : 'No tags yet'));
+		if (!shown.length) wrap.appendChild(el('div', 'ot-empty', query.trim() ? tr('tags.noMatches') : tr('tags.none')));
 	}
 
 	// Switches between Notebooks and Tags view. Each keeps its own filter text.
@@ -1559,13 +1571,30 @@
 			viewSwitch.dataset.view = tags ? 'tags' : 'notebooks';
 			viewSwitch.innerHTML = tags ? ICON.tag : ICON.notebooks;
 		}
-		viewSwitch.title = tags ? 'Tags view. Click to show notebooks' : 'Notebooks view. Click to show tags';
+		viewSwitch.title = tr(tags ? 'toolbar.tagsView' : 'toolbar.notebooksView');
 		newButtons.forEach(b => { b.style.display = tags ? 'none' : ''; });
 		newTagBtn.style.display = tags ? '' : 'none';
 		emptyTagsBtn.style.display = tags ? '' : 'none';
 		emptyTagsBtn.classList.toggle('ot-pressed', showEmptyTags());
-		emptyTagsBtn.title = showEmptyTags() ? 'Empty tags are shown. Click to hide them' : 'Empty tags are hidden. Click to show them';
-		filter.placeholder = tags ? 'Filter tags…' : 'Filter notes…';
+		emptyTagsBtn.title = tr(showEmptyTags() ? 'toolbar.emptyTagsShown' : 'toolbar.emptyTagsHidden');
+		filter.placeholder = tr(tags ? 'filter.tags' : 'filter.notes');
+	}
+
+	// Joplin's language changed (or the page had no texts): every text again. An
+	// open menu closes; an open Tags or Move box keeps its language until closed.
+	function relabel(data) {
+		const key = JSON.stringify(data);
+		if (key === shownStrings) return;
+		shownStrings = key;
+		useStrings(data);
+		labelled.forEach(([b, k]) => { b.title = tr(k); });
+		search.placeholder = tr('search.placeholder');
+		menu.style.display = 'none';
+		closeContextMenu();
+		renderToolbar();
+		renderSortTitle();
+		renderSync(state.sync);
+		render();
 	}
 
 	let newTagPending = false; // a second click while the plugin makes the tag does nothing
@@ -1666,14 +1695,14 @@
 		const hits = results.map(id => noteById.get(id)).filter(Boolean);
 		const wrap = el('div', 'ot-tree');
 		const count = el('div', 'ot-resultcount');
-		count.textContent = hits.length + (hits.length === 1 ? ' result' : ' results');
+		count.textContent = tr('search.count', { n: hits.length });
 		wrap.appendChild(count);
 		for (const note of hits) {
 			const row = el('div', 'ot-result' + (note.id === state.selected ? ' ot-selected' : ''));
 			row.dataset.id = note.id;
 			const title = el('div', 'ot-resulttitle');
 			if (isEncrypted(note)) fillEncrypted(title);
-			else title.textContent = (note.is_todo ? (note.todo_completed ? '☑ ' : '☐ ') : '') + (note.title || 'Untitled');
+			else title.textContent = (note.is_todo ? (note.todo_completed ? '☑ ' : '☐ ') : '') + titleOf(note);
 			const where = el('div', 'ot-resultpath');
 			where.textContent = folderPath(note.parent_id);
 			row.appendChild(title);
@@ -1682,7 +1711,7 @@
 			markRow(row, { kind: 'note', id: note.id });
 			wrap.appendChild(row);
 		}
-		if (!hits.length) wrap.appendChild(el('div', 'ot-empty', 'No results'));
+		if (!hits.length) wrap.appendChild(el('div', 'ot-empty', tr('search.none')));
 		return wrap;
 	}
 
@@ -1831,7 +1860,7 @@
 		if (multi.size > 1 && multi.has(keyOf(it))) { showMultiMenu(e.clientX, e.clientY); return; }
 		clearMulti(); // right-click outside the selection acts on that item alone
 		const data = itemData(it);
-		it.title = it.kind === 'trash' ? 'Trash' : data ? data.title : '';
+		it.title = it.kind === 'trash' ? tr('tree.trash') : data ? data.title : '';
 		showContextMenu(e.clientX, e.clientY, it, row);
 	});
 
@@ -1913,7 +1942,7 @@
 		view.roots.forEach(r => wrap.appendChild(folderItem(r, searching)));
 		view.rootNotes.forEach(n => wrap.appendChild(noteRow(n)));
 		if (!view.roots.length && !view.rootNotes.length) {
-			wrap.appendChild(el('div', 'ot-empty', searching ? 'No matches' : 'No notes yet'));
+			wrap.appendChild(el('div', 'ot-empty', tr(searching ? 'tree.noMatches' : 'tree.noNotes')));
 		}
 		// Last, like Joplin's sidebar. Left out while filtering, as Joplin's search leaves out the Trash.
 		if (trashTree && !searching) wrap.appendChild(trashItem());
@@ -2322,6 +2351,8 @@
 		const msg = message.message || message;
 		if (msg.name === 'tree') {
 			takeTree(msg.data);
+		} else if (msg.name === 'strings') {
+			relabel(msg.strings);
 		} else if (msg.name === 'focusSearch') {
 			openSearch();
 		} else if (msg.name === 'showCounts') {
@@ -2337,6 +2368,7 @@
 		} else if (msg.name === 'fontSize') {
 			applyFontSize(msg.value);
 		} else if (msg.name === 'sync') {
+			state.sync = msg.sync; // relabel() draws it again
 			renderSync(msg.sync);
 		} else if (msg.name === 'nav') {
 			state.nav = msg.nav;
@@ -2419,6 +2451,7 @@
 	function takeWhole(data, reveal) {
 		if (typeof data.version === 'number' && data.version <= treeVersion) return; // older than what is shown
 		treeVersion = typeof data.version === 'number' ? data.version : treeVersion;
+		if (data.strings) relabel(data.strings);
 		setState(data, reveal, !loaded);
 		loaded = true;
 		drainTrees();

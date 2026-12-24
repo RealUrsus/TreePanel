@@ -1,6 +1,7 @@
 import joplin from 'api';
 import { SettingItemType, MenuItemLocation, ToastType } from 'api/types';
 import NoteHistory from './history';
+import { LayoutItem, REPLACED_COLUMNS, findItem, isTreeFirst, treeFirstChildren } from './layout';
 import { Favorite, FavoriteType, parseMapping, mappingBody, addFavorites, moveFavorites, removeFavorites, mergeFavorites, sameFavorites } from './favorites';
 
 interface Folder { id: string; title: string; parent_id: string; updated_time: number; encryption_applied: number; }
@@ -16,6 +17,41 @@ const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time', 'encryption_a
 // them, so those must be filtered here.
 const ONE_NOTE_FIELDS = [...NOTE_FIELDS, 'deleted_time', 'is_conflict', 'conflict_original_id', 'created_time'];
 const POLL_MS = 2000;
+
+// ---- language ------------------------------------------------------------------
+//
+// Tree Panel has no language setting: it follows Joplin's (`locale`). Every
+// file in src/locales is a language and is picked up by its name at build time;
+// English fills in what a language lacks. Never write UI text in the code: add
+// a key to every file and use tr(key). The panel gets its texts from here
+// (panelStrings). pollLanguage() notices a change; the settings page, commands
+// and menu items are registered once, so they follow after a restart.
+const I18n = require('./panel/i18n.js');
+const localeFiles = (require as any).context('./locales', false, /\.json$/); // resolved by webpack
+const LANGUAGES: Record<string, Record<string, any>> = {};
+for (const file of localeFiles.keys()) LANGUAGES[file.replace(/^\.\/|\.json$/g, '')] = localeFiles(file);
+let joplinLocale = '';
+let i18n = I18n.translator(I18n.pack('', LANGUAGES));
+const tr = (key: string, vars?: Record<string, string | number>): string => i18n.tr(key, vars);
+const and = (list: string[]): string => i18n.and(list);
+// The panel doesn't show the texts of the settings, commands and dialogs.
+const panelStrings = () => I18n.pack(joplinLocale, LANGUAGES, (key: string) => !/^(settings|command|dialog|error)\./.test(key));
+
+// Reads Joplin's language. Returns true when it changed.
+async function readLanguage(): Promise<boolean> {
+	let locale = '';
+	try { locale = String(await joplin.settings.globalValue('locale') || ''); } catch (_e) { return false; } // keep the current one
+	if (locale === joplinLocale) return false;
+	joplinLocale = locale;
+	i18n = I18n.translator(I18n.pack(locale, LANGUAGES));
+	return true;
+}
+
+async function pollLanguage() {
+	if (!await readLanguage() || !panel) return;
+	await joplin.views.panels.postMessage(panel, { name: 'strings', strings: panelStrings() });
+}
+
 // Joplin's REST routes test flags as strings (`request.query.include_deleted
 // === '1'`), and the plugin API passes the query on as it is: a number 1 is
 // silently ignored. Always pass '1'.
@@ -35,8 +71,10 @@ const trashNotes = new Map<string, Note>();
 interface ConflictNote { id: string; title: string; parent_id: string; original: string; }
 const conflictNotes = new Map<string, ConflictNote>();
 // An attachment conflict is a normal note that Joplin creates in a top-level
-// notebook with this (English) title: Resource.createConflictResourceNote().
-const ATTACHMENT_CONFLICTS_FOLDER = 'Conflicts (attachments)';
+// notebook titled in the language Joplin had then:
+// Resource.createConflictResourceNote(). All the titles we have are recognised,
+// as the notebook may come from a device in another language.
+const ATTACHMENT_CONFLICTS_FOLDERS = new Set(Object.values(LANGUAGES).map(l => l['conflicts.attachmentsFolder']).filter(Boolean));
 let expanded: string[] = [];
 
 // ---- service notebook and Favorites ------------------------------------------
@@ -706,7 +744,7 @@ function conflictsView() {
 	const folderTitle = (id: string) => folders.get(id)?.title || '';
 	const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title);
 	const noteList = Array.from(conflictNotes.values()).sort(byTitle);
-	const attachmentFolders = new Set(Array.from(folders.values()).filter(f => !f.parent_id && f.title === ATTACHMENT_CONFLICTS_FOLDER).map(f => f.id));
+	const attachmentFolders = new Set(Array.from(folders.values()).filter(f => !f.parent_id && ATTACHMENT_CONFLICTS_FOLDERS.has(f.title)).map(f => f.id));
 	const attachmentList = (attachmentFolders.size ? Array.from(notes.values()).filter(n => attachmentFolders.has(n.parent_id)) : []).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
 	return {
 		notes: noteList.length,
@@ -718,6 +756,7 @@ function conflictsView() {
 			folder: folderTitle(notes.get(c.original)?.parent_id || c.parent_id),
 			hasOriginal: notes.has(c.original),
 		})),
+		attachmentsFolder: folderTitle(attachmentList[0]?.parent_id || ''),
 		attachmentItems: attachmentList.slice(0, CONFLICT_LIST).map(n => ({ id: n.id, title: n.title || '' })),
 	};
 }
@@ -1155,8 +1194,6 @@ async function moveInCache(items: ItemRef[], targetId: string): Promise<number> 
 	return moved;
 }
 
-const plural = (n: number, word: string) => `${n} ${n === 1 ? word : word + 's'}`;
-
 // Deleting always moves items to Joplin's trash, where they can be restored.
 // The plugin never passes the "permanent" option, and asks first, once for
 // the whole list. Items inside a deleted notebook go with it.
@@ -1178,25 +1215,25 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 	const inside = new Set(folderItems.flatMap(f => folderAndDescendants(f.id)));
 	const innerNotes = Array.from(notes.values()).filter(n => inside.has(n.parent_id)).length;
 	const subCount = inside.size - folderItems.length;
-	const contents = [plural(innerNotes, 'note')];
-	if (subCount) contents.push(plural(subCount, 'sub-notebook'));
+	const contentList = [tr('count.notes', { n: innerNotes })];
+	if (subCount) contentList.push(tr('count.subNotebooks', { n: subCount }));
+	const contents = and(contentList);
 
 	let question: string;
 	if (items.length === 1 && folderItems.length) {
-		const title = folders.get(folderItems[0].id)?.title || 'Untitled';
-		question = `Move the notebook "${title}" and everything in it (${contents.join(' and ')}) to the trash?`;
+		question = tr('dialog.trashNotebook', { title: folders.get(folderItems[0].id)?.title || tr('common.untitled'), contents });
 	} else if (items.length === 1) {
-		const title = notes.get(noteItems[0].id)?.title || 'Untitled';
-		question = `Move the note "${title}" to the trash?`;
+		question = tr('dialog.trashNote', { title: notes.get(noteItems[0].id)?.title || tr('common.untitled') });
 	} else {
 		const what: string[] = [];
-		if (noteItems.length) what.push(plural(noteItems.length, 'note'));
-		if (folderItems.length) what.push(plural(folderItems.length, 'notebook'));
-		question = `Move ${what.join(' and ')} to the trash?`;
-		if (folderItems.length) question += ` The ${folderItems.length === 1 ? 'notebook contains' : 'notebooks contain'} ${contents.join(' and ')}.`;
+		if (noteItems.length) what.push(tr('count.notesObject', { n: noteItems.length }));
+		if (folderItems.length) what.push(tr('count.notebooks', { n: folderItems.length }));
+		question = folderItems.length
+			? tr('dialog.trashItemsWith', { n: folderItems.length, items: and(what), contents })
+			: tr('dialog.trashItems', { items: and(what) });
 	}
 
-	const answer = await joplin.views.dialogs.showMessageBox(`${question}\n\nYou can restore ${items.length === 1 ? 'it' : 'them'} from Joplin's Trash.`);
+	const answer = await joplin.views.dialogs.showMessageBox(`${question}\n\n${tr('dialog.trashHint', { n: items.length })}`);
 	if (answer !== 0) return 0;
 
 	let deleted = 0;
@@ -1209,7 +1246,7 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 	}
 	if (deleted < items.length) {
 		const failed = items.length - deleted;
-		await toast(`Delete: ${plural(failed, 'item')} could not be moved to the trash.`, ToastType.Error);
+		await toast(tr('error.trash', { n: failed }), ToastType.Error);
 	}
 	return deleted;
 }
@@ -1265,10 +1302,10 @@ async function changeFavorites(change: (list: Favorite[])=> Favorite[]): Promise
 	let ok = false;
 	try {
 		ok = await exclusive(() => writeFavorites(change));
-		if (!ok) await toast('Favorites can\'t be changed right now: their list in the ".Tree Panel" notebook can\'t be read.', ToastType.Error);
+		if (!ok) await toast(tr('error.favorites'), ToastType.Error);
 	} catch (e) {
 		console.warn('tree-panel: could not change the Favorites', e);
-		await toast(`Favorites: ${e && (e as any).message ? (e as any).message : e}`, ToastType.Error);
+		await toast(tr('error.favoritesFailed', { error: errorText(e) }), ToastType.Error);
 	} finally {
 		await pushTree();
 	}
@@ -1311,7 +1348,10 @@ const tagWatch = new Map<string, number>(); // note id -> until when its tags ar
 // `noteId`: the open note when it was made (a late reselection of that same
 // note is not the user moving away).
 let newTag: { id: string; title: string; noteId: string } | null = null;
-const UNTITLED_TAG = 'Untitled tag';
+
+// The poll read a change that has not been pushed yet. Kept when a later request
+// in the same poll fails, so the next poll still pushes it.
+let pushDue = false;
 
 async function tagsActive(): Promise<boolean> {
 	const s = await readSettings(['showTags', 'viewMode']);
@@ -1382,6 +1422,7 @@ async function pollTags(): Promise<boolean> {
 		return false;
 	}
 	let changed = await loadTagList();
+	if (changed) pushDue = true; // the new list is taken: it would not count as changed again
 	let urgent: string[];
 	if (tagsFullReload || !tagsLoaded) {
 		urgent = Array.from(tags.keys());
@@ -1444,7 +1485,7 @@ async function createTagNow(): Promise<string> {
 	try {
 		created = await exclusive(async () => {
 			for (let i = 1; i <= 100; i++) {
-				const title = i === 1 ? UNTITLED_TAG : `${UNTITLED_TAG} (${i})`;
+				const title = i === 1 ? tr('tags.newTitle') : `${tr('tags.newTitle')} (${i})`;
 				const taken = () => Array.from(tags.values()).some(t => t.title.toLowerCase() === title.toLowerCase());
 				if (taken()) continue;
 				try {
@@ -1460,7 +1501,7 @@ async function createTagNow(): Promise<string> {
 		});
 	} catch (e) {
 		console.warn('tree-panel: could not create the tag', e);
-		await toast(`New tag: ${e && (e as any).message ? (e as any).message : e}`, ToastType.Error);
+		await toast(tr('error.newTagFailed', { error: errorText(e) }), ToastType.Error);
 		return '';
 	}
 	if (!created) return '';
@@ -1490,7 +1531,7 @@ async function renameTag(id: unknown, title: unknown): Promise<boolean> {
 		return true;
 	} catch (e) {
 		console.warn('tree-panel: could not rename the tag', e);
-		await toast(`Rename tag: ${e && (e as any).message ? (e as any).message : e}`, ToastType.Error);
+		await toast(tr('error.renameTagFailed', { error: errorText(e) }), ToastType.Error);
 		return false;
 	} finally {
 		await pushTree();
@@ -1556,7 +1597,7 @@ async function saveNoteTags(rawIds: unknown, rawAdd: unknown, rawRemove: unknown
 		return true;
 	} catch (e) {
 		console.warn('tree-panel: could not save the tags', e);
-		await toast(`Tags: ${e && (e as any).message ? (e as any).message : e}`, ToastType.Error);
+		await toast(tr('error.tagsFailed', { error: errorText(e) }), ToastType.Error);
 		return false;
 	} finally {
 		if (newTag && changed.has(newTag.id)) newTag = null; // in use now: kept
@@ -1611,11 +1652,36 @@ async function deleteTag(id: unknown): Promise<boolean> {
 	if (!tag) return false;
 	let count = -1;
 	try { count = (await fetchAll(['tags', tag.id, 'notes'], ['id'])).length; } catch (_e) { /* asked without the count */ }
-	const on = count > 0 ? `It is on ${plural(count, 'note')}; the notes themselves are not changed.\n\n` : '';
-	const answer = await joplin.views.dialogs.showMessageBox(`Remove tag "${tag.title}" from all notes?\n\n${on}This cannot be undone: tags have no Trash, and the tag is removed on every synchronised device.`);
+	const question = [tr('dialog.deleteTag', { title: tag.title })];
+	if (count > 0) question.push(tr('dialog.deleteTagNotes', { n: count }));
+	question.push(tr('dialog.deleteTagWarning'));
+	const answer = await joplin.views.dialogs.showMessageBox(question.join('\n\n'));
 	if (answer !== 0) return false;
+	// GET tags/:id/notes leaves trashed notes out (Tag.noteIds), and
+	// DELETE tags/:id removes no links: find the trashed notes' links
+	// through notes/:id/tags, which lists them (Joplin's own delete,
+	// Tag.untagAll, removes every link too). One request per trashed note, so
+	// it runs before entering the cache queue, or a large Trash would hold up
+	// the tree's updates. Inside the queue only notes trashed since are read.
+	const checked = new Set<string>();
+	const trashedWithTag = new Set<string>();
+	const checkTrash = async () => {
+		for (const noteId of Array.from(trashNotes.keys())) {
+			if (checked.has(noteId)) continue;
+			let noteTags: any[] = [];
+			try {
+				noteTags = await fetchAll(['notes', noteId, 'tags'], ['id']);
+			} catch (e) {
+				if (!isNotFound(e)) throw e; // deleted for good meanwhile: no link left
+			}
+			checked.add(noteId);
+			if (noteTags.some(t => t.id === tag.id)) trashedWithTag.add(noteId);
+		}
+	};
 	try {
+		await checkTrash();
 		return await exclusive(async () => {
+			await checkTrash();
 			let rows: any[];
 			try {
 				rows = await fetchAll(['tags', tag.id, 'notes'], ['id']);
@@ -1623,19 +1689,17 @@ async function deleteTag(id: unknown): Promise<boolean> {
 				if (!isNotFound(e)) throw e;
 				rows = [];
 			}
-			// GET tags/:id/notes leaves trashed notes out (Tag.noteIds), and
-			// DELETE tags/:id removes no links: find the trashed notes' links
-			// through notes/:id/tags, which lists them (Joplin's own delete,
-			// Tag.untagAll, removes every link too).
-			const listed = new Set(rows.map(r => String(r.id)));
-			for (const noteId of Array.from(trashNotes.keys())) {
-				if (listed.has(noteId)) continue;
-				const noteTags = await fetchAll(['notes', noteId, 'tags'], ['id']);
-				if (noteTags.some(t => t.id === tag.id)) rows.push({ id: noteId });
-			}
+			const linked = new Set(rows.map(r => String(r.id)));
+			trashedWithTag.forEach(id => linked.add(id));
 			// A link that can't be removed stops it: the tag stays, so no link
 			// is left pointing to a tag that no longer exists.
-			for (const r of rows) await joplin.data.delete(['tags', tag.id, 'notes', String(r.id)]);
+			for (const noteId of linked) {
+				try {
+					await joplin.data.delete(['tags', tag.id, 'notes', noteId]);
+				} catch (e) {
+					if (!isNotFound(e)) throw e; // the note is gone: so is its link
+				}
+			}
 			try {
 				await joplin.data.delete(['tags', tag.id]);
 			} catch (e) {
@@ -1649,7 +1713,7 @@ async function deleteTag(id: unknown): Promise<boolean> {
 	} catch (e) {
 		console.warn('tree-panel: could not delete the tag', e);
 		tagNotes.delete(tag.id); // read its notes again on the next poll
-		await toast(`Delete tag: ${e && (e as any).message ? (e as any).message : e}`, ToastType.Error);
+		await toast(tr('error.deleteTagFailed', { error: errorText(e) }), ToastType.Error);
 		return false;
 	} finally {
 		await pushTree();
@@ -1664,6 +1728,7 @@ async function deleteTag(id: unknown): Promise<boolean> {
 // not decrypted yet) are left out here. Read-only shared notes can't be
 // recognised from a plugin: Joplin refuses to save them and the error is shown.
 
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const errorText = (e: unknown) => (e && (e as any).message ? (e as any).message : String(e));
 
 async function toast(message: string, type: ToastType = ToastType.Info) {
@@ -1704,8 +1769,8 @@ const FOLDER_EXPORT_FORMATS = ['md', 'md_frontmatter', 'html', 'raw', 'jex'];
 
 async function pickExportFolder(): Promise<string> {
 	const picked = await joplin.views.dialogs.showOpenDialog({
-		title: 'Export to folder',
-		buttonLabel: 'Export here',
+		title: tr('export.pickTitle'),
+		buttonLabel: tr('export.pickButton'),
 		properties: ['openDirectory', 'createDirectory'],
 	} as any);
 	return Array.isArray(picked) && typeof picked[0] === 'string' ? picked[0] : '';
@@ -1716,7 +1781,7 @@ async function pickExportFolder(): Promise<string> {
 async function jexPath(dir: string, title: string): Promise<string> {
 	const fs = joplin.require('fs-extra');
 	const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
-	const base = (title || 'Joplin export').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 100) || 'Joplin export';
+	const base = (title || tr('export.fileName')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 100) || tr('export.fileName');
 	const root = dir.endsWith(sep) ? dir : dir + sep;
 	for (let i = 1; ; i++) {
 		const file = `${root}${base}${i === 1 ? '' : ` (${i})`}.jex`;
@@ -1730,7 +1795,7 @@ async function exportNotes(rawIds: unknown, format: unknown) {
 	if (format === 'pdf') { await runCommand('exportPdf', ids); return; }
 	const dir = await pickExportFolder();
 	if (!dir) return;
-	if (await runCommand('exportNotes', ids, format, dir)) await toast(`Exported ${plural(ids.length, 'note')} to ${dir}`, ToastType.Success);
+	if (await runCommand('exportNotes', ids, format, dir)) await toast(tr('export.notesDone', { n: ids.length, path: dir }), ToastType.Success);
 }
 
 async function exportFolders(rawIds: unknown, format: unknown) {
@@ -1740,7 +1805,7 @@ async function exportFolders(rawIds: unknown, format: unknown) {
 	if (!dir) return;
 	// exportFolders needs a file path for JEX and a folder for the others.
 	const target = format === 'jex' ? await jexPath(dir, ids.length === 1 ? folders.get(ids[0])?.title || '' : '') : dir;
-	if (await runCommand('exportFolders', ids, format, target)) await toast(`Exported ${plural(ids.length, 'notebook')} to ${target}`, ToastType.Success);
+	if (await runCommand('exportFolders', ids, format, target)) await toast(tr('export.notebooksDone', { n: ids.length, path: target }), ToastType.Success);
 }
 
 // ---- Trash ----------------------------------------------------------------------
@@ -1791,7 +1856,7 @@ async function restoreItems(raw: unknown) {
 		if (noteIds.length) await joplin.commands.execute('restoreNote', noteIds);
 	} catch (e) {
 		console.warn('tree-panel: restore failed', e);
-		await toast(`Restore: ${errorText(e)}`, ToastType.Error);
+		await toast(tr('error.restoreFailed', { error: errorText(e) }), ToastType.Error);
 	} finally {
 		await reloadAfterTrash();
 	}
@@ -1807,14 +1872,16 @@ async function deletePermanently(raw: unknown) {
 			await joplin.commands.execute('permanentlyDeleteNote', noteItems.map(i => i.id)); // asks itself
 			return;
 		}
-		const what: string[] = [];
+		let question: string;
 		if (folderItems.length === 1 && !noteItems.length) {
-			what.push(`the notebook "${trashFolders.get(folderItems[0].id)?.title || 'Untitled'}" and everything in it`);
+			question = tr('dialog.deleteForeverNotebook', { title: trashFolders.get(folderItems[0].id)?.title || tr('common.untitled') });
 		} else {
-			if (noteItems.length) what.push(plural(noteItems.length, 'note'));
-			what.push(plural(folderItems.length, 'notebook') + ' with everything in ' + (folderItems.length === 1 ? 'it' : 'them'));
+			const what: string[] = [];
+			if (noteItems.length) what.push(tr('count.notesObject', { n: noteItems.length }));
+			what.push(tr('count.notebooks', { n: folderItems.length }));
+			question = tr('dialog.deleteForeverItems', { n: folderItems.length, items: and(what) });
 		}
-		const answer = await joplin.views.dialogs.showMessageBox(`Permanently delete ${what.join(' and ')}?\n\nThis cannot be undone.`);
+		const answer = await joplin.views.dialogs.showMessageBox(question);
 		if (answer !== 0) return;
 		// Like Joplin's Empty trash: the notes first, then the notebooks.
 		// DELETE folders/:id deletes only the live notes inside (Folder.noteIds
@@ -1841,10 +1908,10 @@ async function deletePermanently(raw: unknown) {
 				failed++;
 			}
 		}
-		if (failed) await toast(`Delete permanently: ${plural(failed, 'item')} could not be deleted.`, ToastType.Error);
+		if (failed) await toast(tr('error.deleteForever', { n: failed }), ToastType.Error);
 	} catch (e) {
 		console.warn('tree-panel: permanent delete failed', e);
-		await toast(`Delete permanently: ${errorText(e)}`, ToastType.Error);
+		await toast(tr('error.deleteForeverFailed', { error: errorText(e) }), ToastType.Error);
 	} finally {
 		await reloadAfterTrash();
 	}
@@ -1855,7 +1922,7 @@ async function emptyTrash() {
 		await joplin.commands.execute('emptyTrash'); // asks itself
 	} catch (e) {
 		console.warn('tree-panel: empty trash failed', e);
-		await toast(`Empty trash: ${errorText(e)}`, ToastType.Error);
+		await toast(tr('error.emptyTrashFailed', { error: errorText(e) }), ToastType.Error);
 	} finally {
 		await reloadAfterTrash();
 	}
@@ -1991,37 +2058,99 @@ async function applyEvents(): Promise<boolean> {
 	return changed;
 }
 
-// Whether a column of Joplin's main layout ('sideBar', 'noteList') is shown.
-async function layoutItemVisible(key: string): Promise<boolean> {
+// ---- replacing Joplin's sidebar and note list ----
+
+const LAYOUT_WAIT_MS = 3000;
+const LAYOUT_POLL_MS = 100;
+
+// Joplin's main window layout as it saves it, or null if it can't be read.
+async function readLayout(): Promise<LayoutItem | null> {
 	try {
-		const layout = await joplin.settings.globalValue('ui.layout');
-		const find = (item: any): any => {
-			if (!item) return null;
-			if (item.key === key) return item;
-			for (const c of item.children || []) { const r = find(c); if (r) return r; }
-			return null;
-		};
-		const found = find(layout);
-		return !(found && found.visible === false);
+		return (await joplin.settings.globalValue('ui.layout')) || null;
 	} catch (_e) {
-		return true; // assume visible
+		return null;
+	}
+}
+
+// Joplin saves the layout shortly after each change: waits until it passes the
+// test. Returns null if it doesn't in time.
+async function waitForLayout(test: (layout: LayoutItem | null) => boolean): Promise<LayoutItem | null> {
+	const end = Date.now() + LAYOUT_WAIT_MS;
+	for (;;) {
+		const layout = await readLayout();
+		if (test(layout)) return layout;
+		if (Date.now() >= end) return null;
+		await sleep(LAYOUT_POLL_MS);
+	}
+}
+
+// Shows or hides Joplin's sidebar and note list. Joplin only has toggles, so a
+// column is left alone when it can't be told whether it is shown.
+async function setColumnsVisible(visible: boolean) {
+	const commands: Record<string, string> = { sideBar: 'toggleSideBar', noteList: 'toggleNoteList' };
+	const layout = await readLayout();
+	for (const key of REPLACED_COLUMNS) {
+		const item = findItem(layout, key);
+		if (item && (item.visible !== false) !== visible) await runCommand(commands[key]);
+	}
+}
+
+// Makes the tree the first column and hides the sidebar and the note list, in
+// one step. The plugin API has no call for this: it uses the store behind
+// `joplin.views.panels`, which is private to Joplin and may go away. So the
+// result is checked, and false means "not done, let the user do it".
+// Setting the root's `children` this way makes Joplin validate the new layout
+// itself (its MAIN_LAYOUT_SET does not).
+async function putTreeFirst(): Promise<boolean> {
+	try {
+		const layout = await waitForLayout(l => !!findItem(l, panel));
+		if (isTreeFirst(layout, panel)) return true;
+		const children = treeFirstChildren(layout, panel);
+		if (!children) return false;
+		await (joplin.views.panels as any).store.dispatch({
+			type: 'MAIN_LAYOUT_SET_ITEM_PROP',
+			itemKey: layout.key,
+			propName: 'children',
+			propValue: children,
+		});
+		return !!(await waitForLayout(l => isTreeFirst(l, panel)));
+	} catch (error) {
+		console.warn('tree-panel: could not change the layout', error);
+		return false;
 	}
 }
 
 // The tree shows notebooks and notes together, so it replaces both Joplin's
 // sidebar and its note list, which gives that width back to the editor.
-// Hides both (if shown) and opens Joplin's layout editor so the user can drag
-// the tree panel to the far left. Joplin does not let plugins move panels
-// themselves, so this one drag is manual and is remembered.
+// If the tree can't be moved from here, the user moves it once in Joplin's
+// layout editor (arrow buttons, no dragging); Joplin remembers the position.
 async function replaceSidebar() {
-	if (await layoutItemVisible('sideBar')) await joplin.commands.execute('toggleSideBar');
-	if (await layoutItemVisible('noteList')) await joplin.commands.execute('toggleNoteList');
 	await joplin.views.panels.show(panel, true);
-	await joplin.commands.execute('toggleLayoutMoveMode', true);
+	if (await putTreeFirst()) return;
+
+	const answer = await joplin.views.dialogs.showMessageBox(tr('dialog.layoutManual'));
+	if (answer !== 0) return;
+	await setColumnsVisible(false);
+	await runCommand('toggleLayoutMoveMode', true);
+}
+
+// The question on the first start. Not awaited by onStart: Joplin counts the
+// plugin as started only when onStart has returned, and a failure in here must
+// not stop the plugin.
+async function offerSetup() {
+	try {
+		if (await joplin.settings.value('setupDone')) return;
+		await joplin.settings.setValue('setupDone', true);
+		const answer = await joplin.views.dialogs.showMessageBox(tr('dialog.setup', { replace: tr('command.replace'), restore: tr('command.restore') }));
+		if (answer === 0) await replaceSidebar();
+	} catch (e) {
+		console.warn('tree-panel: setup failed', e);
+	}
 }
 
 joplin.plugins.register({
 	onStart: async function() {
+		await readLanguage(); // first: the settings below are registered in it
 		await joplin.settings.registerSection('treePanel', { label: 'Tree Panel', iconName: 'fas fa-sitemap' });
 		await joplin.settings.registerSettings({
 			theme: {
@@ -2030,18 +2159,18 @@ joplin.plugins.register({
 				type: SettingItemType.String,
 				isEnum: true,
 				public: true,
-				label: 'Theme',
-				description: 'Tree Panel is this plugin\'s own default look. The other choices are Joplin\'s built-in themes.',
+				label: tr('settings.theme'),
+				description: tr('settings.themeHelp'),
 				options: {
 					treePanel: 'Tree Panel',
-					light: 'Light',
-					dark: 'Dark',
-					oledDark: 'OLED Dark',
-					solarizedLight: 'Solarized Light',
-					solarizedDark: 'Solarized Dark',
+					light: tr('settings.themeLight'),
+					dark: tr('settings.themeDark'),
+					oledDark: tr('settings.themeOledDark'),
+					solarizedLight: tr('settings.themeSolarizedLight'),
+					solarizedDark: tr('settings.themeSolarizedDark'),
 					dracula: 'Dracula',
 					nord: 'Nord',
-					aritimDark: 'Aritim Dark',
+					aritimDark: tr('settings.themeAritimDark'),
 				},
 			},
 			textColor: {
@@ -2049,32 +2178,32 @@ joplin.plugins.register({
 				value: '',
 				type: SettingItemType.String,
 				public: true,
-				label: 'Text color',
-				description: 'Optional. Overrides the theme. Use a hex code such as #e0e0e0 or rgb(224, 224, 224). Empty uses the theme.',
+				label: tr('settings.textColor'),
+				description: tr('settings.textColorHelp'),
 			},
 			backgroundColor: {
 				section: 'treePanel',
 				value: '',
 				type: SettingItemType.String,
 				public: true,
-				label: 'Background color',
-				description: 'Optional. Overrides the theme. Use a hex code such as #1e1e1e or rgb(30, 30, 30). Empty uses the theme.',
+				label: tr('settings.backgroundColor'),
+				description: tr('settings.backgroundColorHelp'),
 			},
 			showNotebookIcons: {
 				section: 'treePanel',
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show notebook icons',
-				description: 'Shows the icon set for each notebook in Joplin (Edit notebook > Icon).',
+				label: tr('settings.icons'),
+				description: tr('settings.iconsHelp'),
 			},
 			showRecent: {
 				section: 'treePanel',
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show Recent',
-				description: 'Shows the most recently modified notes at the top of the tree.',
+				label: tr('settings.recent'),
+				description: tr('settings.recentHelp'),
 			},
 			recentCount: {
 				section: 'treePanel',
@@ -2082,57 +2211,57 @@ joplin.plugins.register({
 				type: SettingItemType.Int,
 				isEnum: true,
 				public: true,
-				label: 'Recent notes',
-				description: 'Number of recently modified notes shown in the Recent section.',
-				options: { 10: '10', 25: '25', 50: '50', 100: '100', [-1]: 'All' },
+				label: tr('settings.recentCount'),
+				description: tr('settings.recentCountHelp'),
+				options: { 10: '10', 25: '25', 50: '50', 100: '100', [-1]: tr('settings.recentCountAll') },
 			},
 			showCompletedTodos: {
 				section: 'treePanel',
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show completed to-dos',
-				description: 'Also in the sort menu on the toolbar.',
+				label: tr('todos.showCompleted'),
+				description: tr('settings.showCompletedHelp'),
 			},
 			uncompletedTodosOnTop: {
 				section: 'treePanel',
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Uncompleted to-dos on top',
-				description: 'Lists to-dos that are not done before the other notes of each notebook. Also in the sort menu on the toolbar.',
+				label: tr('todos.onTop'),
+				description: tr('settings.onTopHelp'),
 			},
 			showFavorites: {
 				section: 'treePanel',
 				value: false,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show Favorites',
-				description: 'Shows your favorite notes and notebooks at the top of the tree (right-click > Add to Favorites). They are kept in a notebook named ".Tree Panel", which Tree Panel hides, so they synchronise to your other devices. With synchronisation set up, that notebook is created after the next synchronisation.',
+				label: tr('settings.favorites'),
+				description: tr('settings.favoritesHelp'),
 			},
 			showTags: {
 				section: 'treePanel',
 				value: false,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Enable Tags view',
-				description: 'Adds a button at the left of the toolbar that switches the panel between your notebooks and your tags. Under each tag are its notes.',
+				label: tr('settings.tags'),
+				description: tr('settings.tagsHelp'),
 			},
 			showTrash: {
 				section: 'treePanel',
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show Trash',
-				description: 'Shows Joplin\'s Trash at the bottom of the tree, where deleted items can be restored or deleted permanently.',
+				label: tr('settings.trash'),
+				description: tr('settings.trashHelp'),
 			},
 			showNoteCounts: {
 				section: 'treePanel',
 				value: false,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show number of notes in notebooks',
-				description: 'Shows how many notes each notebook holds, including its sub-notebooks.',
+				label: tr('settings.counts'),
+				description: tr('settings.countsHelp'),
 			},
 			fontFamily: {
 				section: 'treePanel',
@@ -2140,14 +2269,14 @@ joplin.plugins.register({
 				type: SettingItemType.String,
 				isEnum: true,
 				public: true,
-				label: 'Font',
-				description: 'Fonts must be installed on your computer. To use any other font, type its name below.',
+				label: tr('settings.font'),
+				description: tr('settings.fontHelp'),
 				options: {
-					'': 'Joplin default',
-					system: 'System UI',
-					sans: 'Sans-serif (Helvetica / Arial)',
-					serif: 'Serif (Georgia)',
-					mono: 'Monospace',
+					'': tr('settings.fontDefault'),
+					system: tr('settings.fontSystem'),
+					sans: tr('settings.fontSans'),
+					serif: tr('settings.fontSerif'),
+					mono: tr('settings.fontMono'),
 					inter: 'Inter',
 					segoe: 'Segoe UI',
 					verdana: 'Verdana',
@@ -2161,16 +2290,16 @@ joplin.plugins.register({
 				type: SettingItemType.String,
 				public: true,
 				advanced: false,
-				label: 'Custom font name',
-				description: 'Optional. Overrides the list above, for example: Fira Sans, Calibri',
+				label: tr('settings.customFont'),
+				description: tr('settings.customFontHelp'),
 			},
 			fontSize: {
 				section: 'treePanel',
 				value: 13,
 				type: SettingItemType.Int,
 				public: true,
-				label: 'Font size (px)',
-				description: 'Text size in the tree. You can also hold Ctrl (Cmd on macOS) and scroll over the tree.',
+				label: tr('settings.fontSize'),
+				description: tr('settings.fontSizeHelp'),
 				minimum: 9,
 				maximum: 28,
 				step: 1,
@@ -2180,8 +2309,8 @@ joplin.plugins.register({
 				value: true,
 				type: SettingItemType.Bool,
 				public: true,
-				label: 'Show synchronisation button',
-				description: 'Shows a Synchronise button at the right end of the toolbar. Its icon shows whether everything is synchronised. It is hidden when synchronisation is not set up in Joplin.',
+				label: tr('settings.syncButton'),
+				description: tr('settings.syncButtonHelp'),
 			},
 			syncState: {
 				value: '{}',
@@ -2281,7 +2410,8 @@ joplin.plugins.register({
 		try { eventCursor = (await joplin.data.get(['events'], {})).cursor; } catch (_e) { /* first poll retries */ }
 
 		panel = await joplin.views.panels.create('treePanel');
-		await joplin.views.panels.setHtml(panel, '<div id="app"></div>');
+		await joplin.views.panels.setHtml(panel, `<div id="app" data-strings="${escapeHtml(JSON.stringify(panelStrings()))}"></div>`);
+		await joplin.views.panels.addScript(panel, './panel/i18n.js');
 		await joplin.views.panels.addScript(panel, './panel/tree.js');
 		await joplin.views.panels.addScript(panel, './panel/panel.js');
 		await joplin.views.panels.addScript(panel, './panel/panel.css');
@@ -2301,7 +2431,7 @@ joplin.plugins.register({
 				sentRest = restKey(data);
 				data.version = ++treeVersion;
 				syncSent = JSON.stringify(data.sync);
-				return data;
+				return { ...data, strings: panelStrings() }; // the page's own may be from before a language change
 			}
 			case 'synchronize':
 				// Joplin's own command, as its sidebar button. Ignored while a synchronisation runs.
@@ -2487,7 +2617,7 @@ joplin.plugins.register({
 
 		await joplin.commands.register({
 			name: 'treePanel.toggle',
-			label: 'Toggle file tree panel',
+			label: tr('command.toggle'),
 			iconName: 'fas fa-sitemap',
 			execute: async () => {
 				const visible = await joplin.views.panels.visible(panel);
@@ -2496,17 +2626,17 @@ joplin.plugins.register({
 		});
 		await joplin.commands.register({
 			name: 'treePanel.back',
-			label: 'Tree Panel: go back in note history',
+			label: tr('command.back'),
 			execute: () => navigate(-1),
 		});
 		await joplin.commands.register({
 			name: 'treePanel.forward',
-			label: 'Tree Panel: go forward in note history',
+			label: tr('command.forward'),
 			execute: () => navigate(1),
 		});
 		await joplin.commands.register({
 			name: 'treePanel.search',
-			label: 'Tree Panel: search',
+			label: tr('command.search'),
 			iconName: 'fas fa-search',
 			execute: async () => {
 				await joplin.views.panels.show(panel, true);
@@ -2515,25 +2645,19 @@ joplin.plugins.register({
 		});
 		await joplin.commands.register({
 			name: 'treePanel.replaceSidebar',
-			label: 'Replace sidebar and note list with file tree',
+			label: tr('command.replace'),
 			iconName: 'fas fa-sitemap',
 			execute: replaceSidebar,
 		});
+		await joplin.commands.register({
+			name: 'treePanel.restoreSidebar',
+			label: tr('command.restore'),
+			iconName: 'fas fa-columns',
+			execute: () => setColumnsVisible(true),
+		});
 		await joplin.views.menuItems.create('treePanelReplaceMenu', 'treePanel.replaceSidebar', MenuItemLocation.View);
+		await joplin.views.menuItems.create('treePanelRestoreMenu', 'treePanel.restoreSidebar', MenuItemLocation.View);
 		await joplin.views.menuItems.create('treePanelToggleMenu', 'treePanel.toggle', MenuItemLocation.View, { accelerator: 'CmdOrCtrl+Shift+E' });
-
-		if (!(await joplin.settings.value('setupDone'))) {
-			await joplin.settings.setValue('setupDone', true);
-			const answer = await joplin.views.dialogs.showMessageBox(
-				'Use the file tree instead of the sidebar and note list?\n\n'
-				+ 'The tree shows notebooks and notes together, so both columns can go '
-				+ 'and the editor gets their space.\n\n'
-				+ 'OK hides the sidebar and the note list and opens the layout editor. '
-				+ 'Drag the "Tree Panel" item to the far left, then click Done. '
-				+ 'You only need to do this once.\n\n'
-				+ 'You can run it later from View > Replace sidebar and note list with file tree.');
-			if (answer === 0) await replaceSidebar();
-		}
 
 		await joplin.settings.onChange(async (event: { keys: string[] }) => {
 			if (!panel) return;
@@ -2618,17 +2742,26 @@ joplin.plugins.register({
 			const step = async (name: string, run: ()=> Promise<unknown>) => {
 				try { await run(); } catch (e) { console.warn(`tree-panel: poll failed (${name})`, e); }
 			};
+			const pushIfDue = async () => {
+				if (!pushDue) return;
+				await pushTree();
+				pushDue = false;
+			};
 			try {
 				await step('notes', async () => {
-					if (await exclusive(applyEvents)) await pushTree();
+					if (await exclusive(applyEvents)) pushDue = true;
+					await pushIfDue();
 					foldersUnapplied = false;
 				});
-				await step('tags', async () => { if (await exclusive(pollTags)) await pushTree(); });
-				await step('favorites', async () => { if (await exclusive(ensureFavoritesStore)) await pushTree(); });
+				await step('tags', async () => { if (await exclusive(pollTags)) pushDue = true; await pushIfDue(); });
+				await step('favorites', async () => { if (await exclusive(ensureFavoritesStore)) pushDue = true; await pushIfDue(); });
+				await step('language', pollLanguage);
 				await step('synchronisation', pushSync); // also catches synchronisation being set up or turned off in Joplin
 			} finally {
 				busy = false;
 			}
 		}, POLL_MS);
+
+		offerSetup(); // runs in the background
 	},
 });

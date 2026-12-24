@@ -1,0 +1,294 @@
+{
+	"list.and": "{a} and {b}",
+	"common.untitled": "Untitled",
+	"common.encrypted": "Encrypted",
+	"common.cancel": "Cancel",
+	"common.ok": "OK",
+	"count.notes": {
+		"one": "{n} note",
+		"other": "{n} notes"
+	},
+	"count.notebooks": {
+		"one": "{n} notebook",
+		"other": "{n} notebooks"
+	},
+	"count.subNotebooks": {
+		"one": "{n} sub-notebook",
+		"other": "{n} sub-notebooks"
+	},
+	"count.notesObject": {
+		"one": "{n} note",
+		"other": "{n} notes"
+	},
+	"toolbar.back": "Back",
+	"toolbar.forward": "Forward",
+	"toolbar.newNote": "New note",
+	"toolbar.newTodo": "New to-do",
+	"toolbar.newNotebook": "New notebook",
+	"toolbar.newTag": "New tag",
+	"toolbar.notebooksView": "Notebooks view. Click to show tags",
+	"toolbar.tagsView": "Tags view. Click to show notebooks",
+	"toolbar.emptyTagsShown": "Empty tags are shown. Click to hide them",
+	"toolbar.emptyTagsHidden": "Empty tags are hidden. Click to show them",
+	"toolbar.sort": "Change sort order",
+	"toolbar.sortBoth": "Notebooks: {notebooks} · Notes: {notes}",
+	"toolbar.collapseAll": "Collapse all",
+	"toolbar.expandAll": "Expand all",
+	"sync.running": "Synchronising…",
+	"sync.synced": "Everything is synchronised",
+	"sync.failed": "The last synchronisation failed",
+	"sync.pending": "Not synchronised",
+	"sync.last": "Last successful synchronisation: {time}",
+	"sync.lastUnknown": "unknown",
+	"sync.click": "Click to synchronise",
+	"conflicts.title": "Synchronisation conflicts",
+	"conflicts.more": "… and {n} more",
+	"conflicts.notes": {
+		"one": "{n} note changed on two devices:",
+		"other": "{n} notes changed on two devices:"
+	},
+	"conflicts.originalGone": "(original note is gone)",
+	"conflicts.notesHelp": "Joplin kept your local version as a copy in its Conflicts folder.\nCompare it with the note, copy what you need, then delete the copy.",
+	"conflicts.attachments": {
+		"one": "{n} attachment conflict:",
+		"other": "{n} attachment conflicts:"
+	},
+	"conflicts.attachmentsHelp": "Each is a note in the \"{folder}\" notebook holding\nthe other version of the file. Keep the one you want, then delete the note.",
+	"conflicts.attachmentsFolder": "Conflicts (attachments)",
+	"conflicts.click": "Click to open the first one",
+	"filter.notes": "Filter notes…",
+	"filter.tags": "Filter tags…",
+	"search.placeholder": "Search in all notes",
+	"search.clear": "Clear search",
+	"search.count": {
+		"one": "{n} result",
+		"other": "{n} results"
+	},
+	"search.none": "No results",
+	"sort.notebooks": "Notebooks",
+	"sort.notes": "Notes",
+	"sort.titleAsc": "Title (A to Z)",
+	"sort.titleDesc": "Title (Z to A)",
+	"sort.modifiedDesc": "Modified time (new to old)",
+	"sort.modifiedAsc": "Modified time (old to new)",
+	"sort.createdDesc": "Created time (new to old)",
+	"sort.createdAsc": "Created time (old to new)",
+	"sort.active": "Recently active",
+	"sort.activeHelp": "Notebooks with the most recently modified notes first (notes in sub-notebooks count too). Notebooks without notes go last.",
+	"todos.showCompleted": "Show completed to-dos",
+	"todos.onTop": "Uncompleted to-dos on top",
+	"menu.rename": "Rename…",
+	"menu.delete": "Delete",
+	"menu.deleteTag": "Delete…",
+	"menu.deleteItems": {
+		"one": "Delete {n} item",
+		"other": "Delete {n} items"
+	},
+	"menu.emptyTrash": "Empty trash…",
+	"menu.restore": "Restore",
+	"menu.restoreItems": {
+		"one": "Restore {n} item",
+		"other": "Restore {n} items"
+	},
+	"menu.deleteForever": "Delete permanently…",
+	"menu.deleteItemsForever": {
+		"one": "Delete {n} item permanently…",
+		"other": "Delete {n} items permanently…"
+	},
+	"menu.newSubNotebook": "New sub-notebook…",
+	"menu.editNotebook": "Edit notebook…",
+	"menu.newWindow": "Open in new window",
+	"menu.externalEdit": "Toggle external editing",
+	"menu.move": "Move to notebook…",
+	"menu.moveItems": {
+		"one": "Move {n} item to notebook…",
+		"other": "Move {n} items to notebook…"
+	},
+	"menu.duplicate": "Duplicate",
+	"menu.duplicateNotes": {
+		"=1": "Duplicate note",
+		"other": "Duplicate {n} notes"
+	},
+	"menu.toNote": "Switch to note",
+	"menu.toTodo": "Switch to to-do",
+	"menu.switchType": "Switch between note and to-do",
+	"menu.tags": {
+		"=1": "Tags",
+		"other": "Tags of {n} notes"
+	},
+	"menu.copyMarkdownLink": {
+		"=1": "Copy Markdown link",
+		"other": "Copy {n} Markdown links"
+	},
+	"menu.copyExternalLink": {
+		"=1": "Copy external link",
+		"other": "Copy {n} external links"
+	},
+	"menu.export": "Export",
+	"menu.exportNotes": {
+		"=1": "Export note",
+		"other": "Export {n} notes"
+	},
+	"menu.exportNotebooks": {
+		"=1": "Export notebook",
+		"other": "Export {n} notebooks"
+	},
+	"menu.exportNotesAs": {
+		"=1": "Export note as",
+		"other": "Export {n} notes as"
+	},
+	"menu.exportNotebooksAs": {
+		"=1": "Export notebook as",
+		"other": "Export {n} notebooks as"
+	},
+	"menu.back": "Back",
+	"menu.noteProperties": "Note properties…",
+	"menu.addFavorite": "Add to Favorites",
+	"menu.addFavorites": {
+		"one": "Add {n} item to Favorites",
+		"other": "Add {n} items to Favorites"
+	},
+	"menu.removeFavorite": "Remove from Favorites",
+	"menu.removeFavorites": "Remove {n} from Favorites",
+	"menu.selected": "{n} selected",
+	"export.pdf": "PDF - PDF File…",
+	"export.md": "MD - Markdown",
+	"export.mdFrontMatter": "MD - Markdown + Front Matter",
+	"export.html": "HTML - HTML Directory",
+	"export.raw": "RAW - Joplin Export Directory",
+	"export.jex": "JEX - Joplin Export File",
+	"export.pickTitle": "Export to folder",
+	"export.pickButton": "Export here",
+	"export.fileName": "Joplin export",
+	"export.notesDone": {
+		"one": "Exported {n} note to {path}",
+		"other": "Exported {n} notes to {path}"
+	},
+	"export.notebooksDone": {
+		"one": "Exported {n} notebook to {path}",
+		"other": "Exported {n} notebooks to {path}"
+	},
+	"move.topLevel": "Top level",
+	"move.items": {
+		"one": "Move {n} item to…",
+		"other": "Move {n} items to…"
+	},
+	"move.notebook": "Move notebook to…",
+	"move.note": "Move to notebook",
+	"move.filter": "Type to filter notebooks…",
+	"move.none": "No matching notebooks",
+	"tagsBox.filter": "Filter tags, or type a new one…",
+	"tagsBox.tags": {
+		"one": "{n} tag",
+		"other": "{n} tags"
+	},
+	"tagsBox.ticked": "{n} ticked",
+	"tagsBox.some": "{n} on some notes",
+	"tagsBox.new": "new",
+	"tagsBox.create": "Create tag \"{title}\"",
+	"tree.trash": "Trash",
+	"tree.favorites": "Favorites",
+	"tree.favoritesHelp": "Right-click a note or notebook > Add to Favorites, or drop it here",
+	"tree.recent": "Recent",
+	"tree.noMatches": "No matches",
+	"tree.noNotes": "No notes yet",
+	"tags.loading": "Loading tags…",
+	"tags.noMatches": "No matching tags",
+	"tags.none": "No tags yet",
+	"tags.noNotes": "No notes",
+	"tags.unpick": "Remove from the search",
+	"tags.and": "AND",
+	"tags.or": "OR",
+	"tags.andHelp": "Notes with all of these tags. Click for notes with any of them.",
+	"tags.orHelp": "Notes with any of these tags. Click for notes with all of them.",
+	"tags.newTitle": "Untitled tag",
+	"dialog.trashNotebook": "Move the notebook \"{title}\" and everything in it ({contents}) to the trash?",
+	"dialog.trashNote": "Move the note \"{title}\" to the trash?",
+	"dialog.trashItems": "Move {items} to the trash?",
+	"dialog.trashItemsWith": {
+		"=1": "Move {items} to the trash? The notebook contains {contents}.",
+		"other": "Move {items} to the trash? The notebooks contain {contents}."
+	},
+	"dialog.trashHint": {
+		"=1": "You can restore it from Joplin's Trash.",
+		"other": "You can restore them from Joplin's Trash."
+	},
+	"dialog.deleteForeverNotebook": "Permanently delete the notebook \"{title}\" and everything in it?\n\nThis cannot be undone.",
+	"dialog.deleteForeverItems": {
+		"=1": "Permanently delete {items} with everything in it?\n\nThis cannot be undone.",
+		"other": "Permanently delete {items} with everything in them?\n\nThis cannot be undone."
+	},
+	"dialog.deleteTag": "Remove tag \"{title}\" from all notes?",
+	"dialog.deleteTagNotes": {
+		"one": "It is on {n} note; the notes themselves are not changed.",
+		"other": "It is on {n} notes; the notes themselves are not changed."
+	},
+	"dialog.deleteTagWarning": "This cannot be undone: tags have no Trash, and the tag is removed on every synchronised device.",
+	"dialog.layoutManual": "Tree Panel could not be moved to the left automatically.\n\nOK hides the sidebar and the note list and opens Joplin's layout editor. Click the left arrow on Tree Panel until it is the first column (this can take several clicks), then press Escape. You only need to do this once.",
+	"dialog.setup": "Use the file tree instead of the sidebar and note list?\n\nThe tree shows notebooks and notes together, so both columns can go and the editor gets their space.\n\nOK moves the tree to the far left and hides the sidebar and the note list.\n\nYou can do this later, or undo it, in the View menu: \"{replace}\" and \"{restore}\".",
+	"error.trash": {
+		"one": "Delete: {n} item could not be moved to the trash.",
+		"other": "Delete: {n} items could not be moved to the trash."
+	},
+	"error.deleteForever": {
+		"one": "Delete permanently: {n} item could not be deleted.",
+		"other": "Delete permanently: {n} items could not be deleted."
+	},
+	"error.favorites": "Favorites can't be changed right now: their list in the \".Tree Panel\" notebook can't be read.",
+	"error.deleteForeverFailed": "Delete permanently: {error}",
+	"error.emptyTrashFailed": "Empty trash: {error}",
+	"error.restoreFailed": "Restore: {error}",
+	"error.favoritesFailed": "Favorites: {error}",
+	"error.newTagFailed": "New tag: {error}",
+	"error.renameTagFailed": "Rename tag: {error}",
+	"error.deleteTagFailed": "Delete tag: {error}",
+	"error.tagsFailed": "Tags: {error}",
+	"command.toggle": "Toggle file tree panel",
+	"command.back": "Tree Panel: go back in note history",
+	"command.forward": "Tree Panel: go forward in note history",
+	"command.search": "Tree Panel: search",
+	"command.replace": "Replace sidebar and note list with file tree",
+	"command.restore": "Restore Joplin's sidebar and note list",
+	"settings.theme": "Theme",
+	"settings.themeHelp": "Tree Panel is this plugin's own default look. The other choices are Joplin's built-in themes.",
+	"settings.themeLight": "Light",
+	"settings.themeDark": "Dark",
+	"settings.themeOledDark": "OLED Dark",
+	"settings.themeSolarizedLight": "Solarized Light",
+	"settings.themeSolarizedDark": "Solarized Dark",
+	"settings.themeAritimDark": "Aritim Dark",
+	"settings.textColor": "Text color",
+	"settings.textColorHelp": "Optional. Overrides the theme. Use a hex code such as #e0e0e0 or rgb(224, 224, 224). Empty uses the theme.",
+	"settings.backgroundColor": "Background color",
+	"settings.backgroundColorHelp": "Optional. Overrides the theme. Use a hex code such as #1e1e1e or rgb(30, 30, 30). Empty uses the theme.",
+	"settings.icons": "Show notebook icons",
+	"settings.iconsHelp": "Shows the icon set for each notebook in Joplin (Edit notebook > Icon).",
+	"settings.recent": "Show Recent",
+	"settings.recentHelp": "Shows the most recently modified notes at the top of the tree.",
+	"settings.recentCount": "Recent notes",
+	"settings.recentCountHelp": "Number of recently modified notes shown in the Recent section.",
+	"settings.recentCountAll": "All",
+	"settings.showCompletedHelp": "Also in the sort menu on the toolbar.",
+	"settings.onTopHelp": "Lists to-dos that are not done before the other notes of each notebook. Also in the sort menu on the toolbar.",
+	"settings.favorites": "Show Favorites",
+	"settings.favoritesHelp": "Shows your favorite notes and notebooks at the top of the tree (right-click > Add to Favorites). They are kept in a notebook named \".Tree Panel\", which Tree Panel hides, so they synchronise to your other devices. With synchronisation set up, that notebook is created after the next synchronisation.",
+	"settings.tags": "Enable Tags view",
+	"settings.tagsHelp": "Adds a button at the left of the toolbar that switches the panel between your notebooks and your tags. Under each tag are its notes.",
+	"settings.trash": "Show Trash",
+	"settings.trashHelp": "Shows Joplin's Trash at the bottom of the tree, where deleted items can be restored or deleted permanently.",
+	"settings.counts": "Show number of notes in notebooks",
+	"settings.countsHelp": "Shows how many notes each notebook holds, including its sub-notebooks.",
+	"settings.font": "Font",
+	"settings.fontHelp": "Fonts must be installed on your computer. To use any other font, type its name below.",
+	"settings.fontDefault": "Joplin default",
+	"settings.fontSystem": "System UI",
+	"settings.fontSans": "Sans-serif (Helvetica / Arial)",
+	"settings.fontSerif": "Serif (Georgia)",
+	"settings.fontMono": "Monospace",
+	"settings.customFont": "Custom font name",
+	"settings.customFontHelp": "Optional. Overrides the list above, for example: Fira Sans, Calibri",
+	"settings.fontSize": "Font size (px)",
+	"settings.fontSizeHelp": "Text size in the tree. You can also hold Ctrl (Cmd on macOS) and scroll over the tree.",
+	"settings.syncButton": "Show synchronisation button",
+	"settings.syncButtonHelp": "Shows a Synchronise button at the right end of the toolbar. Its icon shows whether everything is synchronised. It is hidden when synchronisation is not set up in Joplin."
+}

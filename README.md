@@ -1,13 +1,19 @@
 # Tree Panel
 
-**An Obsidian-like file explorer for Joplin.** Joplin's sidebar and note list, replaced by one tree, with a lot more built in.
+**An Obsidian-like file explorer for Joplin, with Favorites, Recent notes and real tag management.**
 
-Notebooks, notes and tags in one collapsible tree, the way Obsidian's file explorer shows folders and files. One panel does the work of two columns, and your editor gets the room back.
+One tree replaces both the sidebar and the note list, so your editor gets the room back. Your notebooks and notes are together, the way Obsidian shows folders and files, with more built in:
+
+- **[Favorites](#favorites)**, which Joplin doesn't have: pin the notes and notebooks you use most, in your own order, on all your devices.
+- **[Recent](#recent)**: the notes you edited last, always one click away.
+- **[Tags](#tags-view)**, done properly: see every tag with its notes, combine tags to find notes, and create, rename or delete them in place.
 
 ![Tree Panel](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Icons%20Option.png)
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
+> **New in 1.3.1:** Tree Panel follows Joplin's language: English, Spanish, Russian and Chinese (Simplified). (Need another language? [Translate it](#add-a-translation) and send a pull request on [GitHub](https://github.com/RealUrsus/TreePanel).) Setup is now one click, and **View > Restore Joplin's sidebar and note list** undoes it.
+>
 > **New in 1.3.0:** [Tags view](#tags-view) with combined AND / OR search, and notebooks sorted by **Recently active**.
 
 ## Why Tree Panel
@@ -29,6 +35,7 @@ That gives the editor about 500 px back. Nothing is lost: everything you opened 
 - A complete **right-click menu**: every action Joplin's sidebar and note list offer, running Joplin's own commands and dialogs.
 - **Synchronisation status at a glance**, and a red marker that lists conflicts with what to do about them.
 - Joplin's themes, any font, any size.
+- **In your language:** English, Spanish, Russian or Chinese (Simplified), following Joplin's own setting.
 
 ### Tag management that works
 
@@ -60,9 +67,9 @@ Joplin has never had Favorites. Tree Panel does. Pin the notes and notebooks you
 
 1. In Joplin, go to Tools > Options > Plugins (Joplin > Settings > Plugins on macOS).
 2. Search for **Tree Panel**, click Install, and restart Joplin.
-3. On first start the plugin offers to replace the sidebar and the note list for you. Accept, drag the **Tree Panel** item to the far left, and click **Done** (or press Escape). Joplin remembers the position.
+3. On first start the plugin offers to replace the sidebar and the note list for you. Click OK: the tree moves to the far left and both columns are hidden. Joplin remembers the layout.
 
-You can do step 3 again at any time with **View > Replace sidebar and note list with file tree**. To get Joplin's columns back, use View > Toggle sidebar and View > Toggle note list.
+You can do step 3 again at any time with **View > Replace sidebar and note list with file tree**. To get Joplin's columns back, use **View > Restore Joplin's sidebar and note list**; the tree stays where it is.
 
 Commands (assignable in Keyboard Shortcuts):
 
@@ -113,7 +120,7 @@ Turn it on in Tools > Options > Tree Panel > Enable Tags view. A toggle button a
 - **Empty tags** (no notes shown) appear faded. The empty-tags button on the toolbar hides or shows them.
 - **Filter tags…** narrows the list by tag name (not by note title, and with no AND / OR: that is the combined search below). It keeps its own text: switching views doesn't carry it over.
 - **Combined search:** Ctrl+click (Cmd+click) tags, or Shift+click a range. From two tags on, the matching notes are listed at the top, with the chosen tags, an AND / OR switch and the number of notes. AND lists, in one group, the notes that have all the tags; OR lists each tag with all its notes, so a note with several of the tags appears under each (the number counts it once). Results follow the sort menu and Show completed to-dos. Opening a note from the results keeps the search; the tag list stays below it, so you can Ctrl+click more tags in, also after narrowing the list with Filter tags…. Remove a tag from the search with its ×; a plain click on a tag or Escape ends the search.
-- **New tag** adds "Untitled tag" to the list with its name ready to type, as when you rename a note in the tree. Press Enter to keep the name you typed. Escape, or leaving it with the name unchanged, removes it at once. If Joplin refuses the name (it is already taken), the box opens again so you can change it.
+- **New tag** adds "Untitled tag" (in your language) to the list with its name ready to type, as when you rename a note in the tree. Press Enter to keep the name you typed. Escape, or leaving it with the name unchanged, removes it at once. If Joplin refuses the name (it is already taken), the box opens again so you can change it.
 - **Tagging notes:** right-click a note (or several selected notes) > **Tags**. With Tags view enabled this opens Tree Panel's own tags box: a filter field over a scrolling list of every tag with check boxes, including new tags no note has yet (Joplin's own box lists only tags that some note already has). The note's tags are ticked and listed first. With several notes, a tag only some of them have is half-ticked; leave it, or click it to put it on all of them or take it off all of them. Type a name no tag has to get **Create tag**. Press OK (or Enter in the empty field) to save.
 - **Rename** (right-click or F2) is Joplin's own prompt. Joplin decides about duplicates: `Work` and `work` are the same tag.
 - **Delete** (right-click or the Delete key) removes the tag from every note, after asking. The notes themselves are not changed. Tags have no Trash: this can't be undone, and the tag goes on every synchronised device.
@@ -177,11 +184,21 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 - Any installed font and size (Ctrl/Cmd + scroll also changes the size)
 - Notebook icons as set in Joplin (emoji or image, [see it](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Icons%20Option.png)), or none for a plainer look ([without icons](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Vanilla%20Option.png)), and optional note counts
 - Notes and notebooks that are not decrypted yet show a lock and "Encrypted", like in Joplin, and update once decryption finishes. They can't be renamed, moved or exported until then
+- English, Spanish, Russian and Chinese (Simplified), following the language set in Joplin (see [Languages](#languages))
 
 Settings are in Tools > Options > Tree Panel. The tree remembers which notebooks are open, your sort order and your history, and updates itself when notes change, including after a synchronisation.
 
-## Limitations
-- Joplin does not let plugins move panels, so the one-time drag to the left is manual.
+## Languages
+
+Tree Panel follows the language chosen in Joplin (Tools > Options > General > Language). It is available in English, Spanish, Russian and Chinese (Simplified); with any other language it is shown in English. After you change the language, the panel follows within a few seconds; the settings page, menu items and commands follow after a restart of Joplin.
+
+### Add a translation
+
+1. Copy `src/locales/en.json` to a file named after the language: `fa.json` for Persian, or with the region when it matters, as in `zh_CN.json`.
+2. Translate the texts, not the keys. Keep `{names}` in braces as they are. Leave out what you don't translate: it is shown in English.
+3. Texts that depend on a number have one entry per plural form (`one`, `few`, `many`, `other`...): use the forms your language needs. `=1` is for exactly one item and is optional. `count.notesObject` is "3 notes" as the object of a verb ("Move 3 notes..."), for languages with cases.
+4. For words Joplin has too (notebook, to-do, trash...), use Joplin's own translation. `conflicts.attachmentsFolder` must be exactly the title Joplin gives that notebook.
+5. Run `npm test`, which checks the file, and open a pull request. No code change is needed.
 
 ## Development
 ```
