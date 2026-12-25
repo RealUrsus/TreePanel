@@ -13,6 +13,8 @@ One tree replaces both the sidebar and the note list, so your editor gets the ro
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
+> **New in 2.0.1:** [Tags view](#tags-view) is on by default: a button at the left of the toolbar switches between your notebooks and your tags. You can hide the filter box (Show filter box in the options), the options are grouped by what they do, and on a new installation the panel is wide enough for the whole toolbar on one line.
+>
 > **New in 2.0.0:** The [Archive](#archive): put notebooks you are done with out of the tree, protected from accidental changes, and recover them at any time. Nothing is moved or changed in the standard Joplin. Turn it on in Tools > Options > Tree Panel > Show Archive.
 >
 > **New in 1.3.1:** Tree Panel follows Joplin's language: English, Spanish, Russian and Chinese (Simplified). (Need another language? [Translate it](#add-a-translation) and send a pull request on [GitHub](https://github.com/RealUrsus/TreePanel).) Setup is now one click, and **View > Restore Joplin's sidebar and note list** undoes it.
@@ -52,7 +54,7 @@ Joplin hides tags at the bottom of the sidebar. In Tree Panel they get a whole v
 
 ![Tags view](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Tags.png)
 
-[More about Tags view](#tags-view). Off by default: Tools > Options > Tree Panel > Enable Tags view.
+[More about Tags view](#tags-view). On by default; turn it off in Tools > Options > Tree Panel > Enable Tags view.
 
 ### Favorites, at last
 
@@ -156,7 +158,7 @@ The **Recent** node at the top of the tree, above your notebooks, lists the note
 
 ## Tags view
 
-Turn it on in Tools > Options > Tree Panel > Enable Tags view. A toggle button appears at the left of the toolbar, like Joplin's Markdown / Rich Text toggle: its icon shows the current view (a folder for your notebooks, a tag for your tags), and a click switches to the other one. The panel remembers which one you chose.
+It is on by default (turn it off in Tools > Options > Tree Panel > Enable Tags view). A toggle button at the left of the toolbar switches views, like Joplin's Markdown / Rich Text toggle: its icon shows the current view (a folder for your notebooks, a tag for your tags), and a click switches to the other one. The panel remembers which one you chose.
 
 - Tags are listed by name, like in Joplin's sidebar. Click a tag to open it: its notes are listed under it, in the order chosen in the sort menu. A note with several tags is listed under each of them, and the open note is highlighted wherever it appears. Notes without tags are only in Notebooks view.
 - The notes under a tag are the notes themselves: open, rename, move, tag, copy a link, drag into a note as a link, or delete them as in the tree.
@@ -207,7 +209,7 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 **Find**
 - Favorites at the top of the tree: the notes and notebooks you pick, in your own order, synchronised to your other devices, without changing your notes or notebooks (off by default)
 - Recent at the top of the tree: your most recently modified notes, newest first, like Joplin's "All notes" sorted by modified time. Choose how many in the options (10, 25, 50, 100 or all; 25 by default), or turn it off. Notes edited on another device move up after a synchronisation
-- Filter box: narrows the tree by title as you type and highlights the match
+- Filter box: narrows the tree by title as you type and highlights the match. If you don't use it, turn it off with Show filter box in the options
 - Search box: searches the text of all notes, with Joplin's search syntax, and lists up to 1,000 results (Ctrl/Cmd+F in the panel)
 - Sort notebooks by title (A to Z or Z to A) or by **Recently active**: notebooks with the most recently modified notes first, notes in sub-notebooks included
 - Sort notes by title, modified time or created time, in either direction. Optionally hide completed to-dos or list uncompleted to-dos first

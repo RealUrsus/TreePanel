@@ -1,7 +1,7 @@
 import joplin from 'api';
 import { SettingItemType, MenuItemLocation, ToastType } from 'api/types';
 import NoteHistory from './history';
-import { LayoutItem, REPLACED_COLUMNS, findItem, isTreeFirst, treeFirstChildren } from './layout';
+import { LayoutItem, REPLACED_COLUMNS, TOOLBAR_WIDTH, findItem, isTreeFirst, toolbarWraps, treeFirstChildren } from './layout';
 import { Favorite, FavoriteType, parseMapping, mappingBody, addFavorites, moveFavorites, removeFavorites, mergeFavorites, sameFavorites } from './favorites';
 import { NotebooksData, emptyNotebooks, parseNotebooks, notebooksBody, sameNotebooks, mergeNotebooks, archivedValues, isArchived, setArchived, removeNotebooks } from './notebooks';
 import { ServiceNote, ServiceStore, StoreIo } from './store';
@@ -978,7 +978,7 @@ function takeUnsentIcons(): Record<string, string> {
 
 const SNAPSHOT_SETTINGS = [
 	'sortMode', 'folderSortMode', 'fontSize', 'customFontFamily', 'fontFamily', 'theme', 'textColor', 'backgroundColor',
-	'showNotebookIcons', 'showNoteCounts', 'showTrash', 'showRecent', 'recentCount',
+	'showFilter', 'showNotebookIcons', 'showNoteCounts', 'showTrash', 'showRecent', 'recentCount',
 	'showCompletedTodos', 'uncompletedTodosOnTop', 'showFavorites', 'showArchive', 'showTags', 'viewMode', 'showEmptyTags',
 ];
 
@@ -1060,6 +1060,7 @@ function snapshot(input: { s: Settings; selected: string; syncState: any }, full
 		fontSize: fontSizeFrom(s),
 		fontFamily: fontFamilyFrom(s),
 		themeVars: themeVarsFrom(s),
+		showFilter: s.showFilter !== false,
 		showIcons: !!s.showNotebookIcons,
 		showCounts: !!s.showNoteCounts,
 		sync: syncState,
@@ -1543,6 +1544,17 @@ async function pollTags(): Promise<boolean> {
 		if (tags.has(id) && await loadTagNotes(id)) changed = true;
 	}
 	return changed;
+}
+
+// Every tag's notes at once, when Tags view is opened or turned on. A request
+// that fails is not an error for the caller: the next poll loads the rest.
+async function loadTagsNow() {
+	tagsFullReload = true;
+	try {
+		await exclusive(pollTags);
+	} catch (e) {
+		console.warn('tree-panel: could not load the tags, will retry', e);
+	}
 }
 
 function tagItems() {
@@ -2186,24 +2198,37 @@ async function setColumnsVisible(visible: boolean) {
 	}
 }
 
+// Changes one property of a layout item. The plugin API has no call for this:
+// it uses the store behind `joplin.views.panels`, which is private to Joplin
+// and may go away, so callers must check the result. Joplin validates the new
+// layout itself with this action (its MAIN_LAYOUT_SET does not).
+async function setLayoutProp(itemKey: string, propName: string, propValue: unknown) {
+	await (joplin.views.panels as any).store.dispatch({ type: 'MAIN_LAYOUT_SET_ITEM_PROP', itemKey, propName, propValue });
+}
+
+// Joplin gives a new panel 250 px, too narrow for the toolbar: it would start
+// on two lines. Only for the first start; after that the width is the user's.
+async function fitToolbar() {
+	try {
+		const layout = await waitForLayout(l => !!findItem(l, panel));
+		if (!toolbarWraps(layout, panel)) return;
+		await setLayoutProp(panel, 'width', TOOLBAR_WIDTH);
+		// Saved before anything else reads the layout: putTreeFirst() keeps the width it finds.
+		await waitForLayout(l => !toolbarWraps(l, panel));
+	} catch (error) {
+		console.warn('tree-panel: could not widen the panel', error);
+	}
+}
+
 // Makes the tree the first column and hides the sidebar and the note list, in
-// one step. The plugin API has no call for this: it uses the store behind
-// `joplin.views.panels`, which is private to Joplin and may go away. So the
-// result is checked, and false means "not done, let the user do it".
-// Setting the root's `children` this way makes Joplin validate the new layout
-// itself (its MAIN_LAYOUT_SET does not).
+// one step. False means "not done, let the user do it".
 async function putTreeFirst(): Promise<boolean> {
 	try {
 		const layout = await waitForLayout(l => !!findItem(l, panel));
 		if (isTreeFirst(layout, panel)) return true;
 		const children = treeFirstChildren(layout, panel);
 		if (!children) return false;
-		await (joplin.views.panels as any).store.dispatch({
-			type: 'MAIN_LAYOUT_SET_ITEM_PROP',
-			itemKey: layout.key,
-			propName: 'children',
-			propValue: children,
-		});
+		await setLayoutProp(layout.key, 'children', children);
 		return !!(await waitForLayout(l => isTreeFirst(l, panel)));
 	} catch (error) {
 		console.warn('tree-panel: could not change the layout', error);
@@ -2232,6 +2257,7 @@ async function offerSetup() {
 	try {
 		if (await joplin.settings.value('setupDone')) return;
 		await joplin.settings.setValue('setupDone', true);
+		await fitToolbar(); // whatever the answer below
 		const answer = await joplin.views.dialogs.showMessageBox(tr('dialog.setup', { replace: tr('command.replace'), restore: tr('command.restore') }));
 		if (answer === 0) await replaceSidebar();
 	} catch (e) {
@@ -2244,6 +2270,9 @@ joplin.plugins.register({
 		await readLanguage(); // first: the settings below are registered in it
 		await joplin.settings.registerSection('treePanel', { label: 'Tree Panel', iconName: 'fas fa-sitemap' });
 		await joplin.settings.registerSettings({
+			// Joplin lists a section's settings in this order and has no headings inside
+			// a section: keep each group together.
+			// Look
 			theme: {
 				section: 'treePanel',
 				value: 'treePanel',
@@ -2279,88 +2308,6 @@ joplin.plugins.register({
 				public: true,
 				label: tr('settings.backgroundColor'),
 				description: tr('settings.backgroundColorHelp'),
-			},
-			showNotebookIcons: {
-				section: 'treePanel',
-				value: true,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.icons'),
-				description: tr('settings.iconsHelp'),
-			},
-			showRecent: {
-				section: 'treePanel',
-				value: true,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.recent'),
-				description: tr('settings.recentHelp'),
-			},
-			recentCount: {
-				section: 'treePanel',
-				value: 25,
-				type: SettingItemType.Int,
-				isEnum: true,
-				public: true,
-				label: tr('settings.recentCount'),
-				description: tr('settings.recentCountHelp'),
-				options: { 10: '10', 25: '25', 50: '50', 100: '100', [-1]: tr('settings.recentCountAll') },
-			},
-			showCompletedTodos: {
-				section: 'treePanel',
-				value: true,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('todos.showCompleted'),
-				description: tr('settings.showCompletedHelp'),
-			},
-			uncompletedTodosOnTop: {
-				section: 'treePanel',
-				value: true,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('todos.onTop'),
-				description: tr('settings.onTopHelp'),
-			},
-			showFavorites: {
-				section: 'treePanel',
-				value: false,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.favorites'),
-				description: tr('settings.favoritesHelp'),
-			},
-			showArchive: {
-				section: 'treePanel',
-				value: false,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.archive'),
-				description: tr('settings.archiveHelp'),
-			},
-			showTags: {
-				section: 'treePanel',
-				value: false,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.tags'),
-				description: tr('settings.tagsHelp'),
-			},
-			showTrash: {
-				section: 'treePanel',
-				value: true,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.trash'),
-				description: tr('settings.trashHelp'),
-			},
-			showNoteCounts: {
-				section: 'treePanel',
-				value: false,
-				type: SettingItemType.Bool,
-				public: true,
-				label: tr('settings.counts'),
-				description: tr('settings.countsHelp'),
 			},
 			fontFamily: {
 				section: 'treePanel',
@@ -2403,6 +2350,91 @@ joplin.plugins.register({
 				maximum: 28,
 				step: 1,
 			},
+			// Notebooks and notes in the tree
+			showNotebookIcons: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.icons'),
+				description: tr('settings.iconsHelp'),
+			},
+			showNoteCounts: {
+				section: 'treePanel',
+				value: false,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.counts'),
+				description: tr('settings.countsHelp'),
+			},
+			showCompletedTodos: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('todos.showCompleted'),
+				description: tr('settings.showCompletedHelp'),
+			},
+			uncompletedTodosOnTop: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('todos.onTop'),
+				description: tr('settings.onTopHelp'),
+			},
+			// Sections of the tree, from top to bottom
+			showFavorites: {
+				section: 'treePanel',
+				value: false,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.favorites'),
+				description: tr('settings.favoritesHelp'),
+			},
+			showRecent: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.recent'),
+				description: tr('settings.recentHelp'),
+			},
+			recentCount: {
+				section: 'treePanel',
+				value: 25,
+				type: SettingItemType.Int,
+				isEnum: true,
+				public: true,
+				label: tr('settings.recentCount'),
+				description: tr('settings.recentCountHelp'),
+				options: { 10: '10', 25: '25', 50: '50', 100: '100', [-1]: tr('settings.recentCountAll') },
+			},
+			showArchive: {
+				section: 'treePanel',
+				value: false,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.archive'),
+				description: tr('settings.archiveHelp'),
+			},
+			showTrash: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.trash'),
+				description: tr('settings.trashHelp'),
+			},
+			// Toolbar and boxes above the tree
+			showTags: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.tags'),
+				description: tr('settings.tagsHelp'),
+			},
 			showSyncButton: {
 				section: 'treePanel',
 				value: true,
@@ -2411,6 +2443,15 @@ joplin.plugins.register({
 				label: tr('settings.syncButton'),
 				description: tr('settings.syncButtonHelp'),
 			},
+			showFilter: {
+				section: 'treePanel',
+				value: true,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.filter'),
+				description: tr('settings.filterHelp'),
+			},
+			// Hidden: what the plugin remembers
 			syncState: {
 				value: '{}',
 				type: SettingItemType.String,
@@ -2593,8 +2634,7 @@ joplin.plugins.register({
 				const mode = msg.mode === 'tags' ? 'tags' : 'notebooks';
 				await joplin.settings.setValue('viewMode', mode);
 				if (mode === 'tags') {
-					tagsFullReload = true;
-					await exclusive(pollTags);
+					await loadTagsNow();
 				} else {
 					tagsLoaded = false;
 					await abandonNewTag();
@@ -2783,8 +2823,7 @@ joplin.plugins.register({
 			}
 			if (event.keys.includes('showTags')) {
 				if (await joplin.settings.value('showTags')) {
-					tagsFullReload = true;
-					await exclusive(pollTags);
+					await loadTagsNow();
 				} else {
 					tagsLoaded = false; // no tag loading or polling while it is off
 					await abandonNewTag();
@@ -2794,6 +2833,9 @@ joplin.plugins.register({
 			if (['showTrash', 'showRecent', 'recentCount', 'showCompletedTodos', 'uncompletedTodosOnTop'].some(k => event.keys.includes(k))) await pushTree();
 			if (event.keys.includes('fontFamily') || event.keys.includes('customFontFamily')) {
 				await joplin.views.panels.postMessage(panel, { name: 'fontFamily', value: await getFontFamily() });
+			}
+			if (event.keys.includes('showFilter')) {
+				await joplin.views.panels.postMessage(panel, { name: 'showFilter', value: !!(await joplin.settings.value('showFilter')) });
 			}
 		});
 

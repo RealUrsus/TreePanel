@@ -14,7 +14,11 @@ export interface LayoutItem {
 // Joplin's columns the tree replaces.
 export const REPLACED_COLUMNS = ['sideBar', 'noteList'];
 
-const DEFAULT_WIDTH = 300;
+// Wide enough for the default toolbar on one line: 10 buttons of 26.7px (Tags
+// view's switch included), gaps, padding and Joplin's 5px resize handle, about
+// 311px. The conflict icon (hidden at first) doesn't fit and wraps. The buttons
+// keep their size when the font size changes. Update it when a button is added.
+export const TOOLBAR_WIDTH = 315;
 
 export function findItem(item: LayoutItem | null | undefined, key: string): LayoutItem | null {
 	if (!item) return null;
@@ -59,7 +63,7 @@ export function treeFirstChildren(layout: LayoutItem | null | undefined, panelKe
 	if (!layout || !layout.key || !Array.isArray(layout.children)) return null;
 	const mine = findItem(layout, panelKey);
 	if (!mine || !findItem(layout, 'editor')) return null;
-	const first: LayoutItem = { ...mine, visible: true, width: mine.width || DEFAULT_WIDTH };
+	const first: LayoutItem = { ...mine, visible: true, width: mine.width || TOOLBAR_WIDTH };
 	delete first.height;
 	return [first, ...hide(without(layout.children, panelKey), REPLACED_COLUMNS)];
 }
@@ -72,4 +76,12 @@ export function isTreeFirst(layout: LayoutItem | null | undefined, panelKey: str
 		const item = findItem(layout, key);
 		return !item || item.visible === false;
 	});
+}
+
+// Whether the panel is a column of its own, too narrow for its toolbar. False
+// when it is stacked with others (the width is the container's) or has no
+// width (it fills the space left).
+export function toolbarWraps(layout: LayoutItem | null | undefined, panelKey: string): boolean {
+	const mine = ((layout && layout.children) || []).find(item => item && item.key === panelKey);
+	return !!mine && mine.visible !== false && typeof mine.width === 'number' && mine.width < TOOLBAR_WIDTH;
 }

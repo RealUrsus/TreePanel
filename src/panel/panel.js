@@ -184,7 +184,6 @@
 		exportIt: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 10V2.5M5 5.5l3-3 3 3M3 9.5v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		editFolder: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M7 13H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V7" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 8.4a1 1 0 0 1 1.4 1.4l-3.6 3.6-1.9.5.5-1.9z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
 		back2: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-		more: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 	};
 
 	// Items that came through synchronisation and are not decrypted yet have an
@@ -279,7 +278,7 @@
 	const list = el('div', 'ot-list');
 	list.addEventListener('scroll', () => list.classList.toggle('ot-hscrolled', list.scrollLeft > 0));
 
-	// Filter box: narrows the tree by title, always visible.
+	// Filter box: narrows the tree by title. Can be turned off (applyShowFilter).
 	const filter = el('input', 'ot-search');
 	filter.type = 'search';
 	filter.placeholder = tr('filter.notes');
@@ -514,6 +513,21 @@
 	app.appendChild(searchBar);
 	app.appendChild(filterWrap);
 	app.appendChild(list);
+
+	// Shows or hides the filter box (setting showFilter). Hidden, both views lose
+	// their filter text: the tree must not stay filtered with nothing to show why.
+	// The caller draws the tree.
+	let showFilter = true;
+	function applyShowFilter(show) {
+		showFilter = show;
+		filterWrap.hidden = !show;
+		searchBar.classList.toggle('ot-lastbar', !show);
+		if (show) return;
+		clearTimeout(filterTimer);
+		filter.value = '';
+		query = '';
+		savedQuery = '';
+	}
 
 	// ---- sort menu ------------------------------------------------------
 	const menu = el('div', 'ot-menu');
@@ -2171,6 +2185,7 @@
 		tagsEnabledBefore = enabled;
 		renderToolbar();
 		if (data.fontSize) applyFontSize(data.fontSize);
+		applyShowFilter(data.showFilter !== false);
 		showIcons = data.showIcons !== false;
 		showCounts = !!data.showCounts;
 		applyFontFamily(data.fontFamily || '');
@@ -2187,7 +2202,7 @@
 		if (!state.todos) state.todos = { showCompleted: true, onTop: true };
 		// Nothing the tree draws changed (only the selection, the navigation or
 		// the synchronisation state): repaint, don't rebuild every row.
-		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, state.archive, showIcons, showCounts, state.tagsView]);
+		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, state.archive, showFilter, showIcons, showCounts, state.tagsView]);
 		const same = !initial && !revealSelected && !listsChanged && !Object.keys(sent).length && key === drawnKey;
 		drawnKey = key;
 		if (same) {
@@ -2498,6 +2513,9 @@
 			openSearch();
 		} else if (msg.name === 'showCounts') {
 			showCounts = !!msg.value;
+			render();
+		} else if (msg.name === 'showFilter') {
+			applyShowFilter(!!msg.value);
 			render();
 		} else if (msg.name === 'showIcons') {
 			showIcons = msg.value;

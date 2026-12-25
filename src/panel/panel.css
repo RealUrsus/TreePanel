@@ -55,6 +55,7 @@ html, body {
 .ot-searchicon svg { width: 1.1em; height: 1.1em; }
 .ot-clear { position: absolute; right: 0.15em; top: 50%; transform: translateY(-50%); width: 1.7em; height: 1.7em; }
 .ot-searchbar { padding-bottom: 2px; }
+.ot-searchbar.ot-lastbar { padding-bottom: 6px; } /* no filter box below */
 
 /* Search results */
 .ot-resultcount { padding: 4px 6px 6px; color: var(--joplin-color-faded, #888); font-size: 0.9em; }

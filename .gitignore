@@ -5,6 +5,7 @@ node_modules/
 dist/
 build/
 publish/
+scripts/
 .test-build/
 *.tgz
 TODO.md

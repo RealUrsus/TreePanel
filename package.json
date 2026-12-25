@@ -1,7 +1,7 @@
 {
   "name": "joplin-plugin-tree-panel",
-  "version": "2.0.0",
-  "description": "Obsidian-like file explorer: one tree replaces the sidebar and note list, giving your notes more room. Adds Favorites, an Archive, Recent notes and full tag management.",
+  "version": "2.0.1",
+  "description": "Obsidian-like file explorer: one tree replaces the sidebar and note list, giving your notes more room. Adds Favorites, Archive, Recent notes and full tag management.",
   "author": "Real.Ursus",
   "license": "MIT",
   "homepage": "https://github.com/RealUrsus/TreePanel#readme",
