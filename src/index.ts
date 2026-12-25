@@ -3,6 +3,8 @@ import { SettingItemType, MenuItemLocation, ToastType } from 'api/types';
 import NoteHistory from './history';
 import { LayoutItem, REPLACED_COLUMNS, findItem, isTreeFirst, treeFirstChildren } from './layout';
 import { Favorite, FavoriteType, parseMapping, mappingBody, addFavorites, moveFavorites, removeFavorites, mergeFavorites, sameFavorites } from './favorites';
+import { NotebooksData, emptyNotebooks, parseNotebooks, notebooksBody, sameNotebooks, mergeNotebooks, archivedValues, isArchived, setArchived, removeNotebooks } from './notebooks';
+import { ServiceNote, ServiceStore, StoreIo } from './store';
 
 interface Folder { id: string; title: string; parent_id: string; updated_time: number; encryption_applied: number; }
 interface Note { id: string; title: string; parent_id: string; is_todo: number; todo_completed: number; user_updated_time: number; user_created_time: number; encryption_applied: number; }
@@ -35,7 +37,7 @@ let i18n = I18n.translator(I18n.pack('', LANGUAGES));
 const tr = (key: string, vars?: Record<string, string | number>): string => i18n.tr(key, vars);
 const and = (list: string[]): string => i18n.and(list);
 // The panel doesn't show the texts of the settings, commands and dialogs.
-const panelStrings = () => I18n.pack(joplinLocale, LANGUAGES, (key: string) => !/^(settings|command|dialog|error)\./.test(key));
+const panelStrings = () => I18n.pack(joplinLocale, LANGUAGES, (key: string) => !/^(settings|command|dialog|error|readme)\./.test(key));
 
 // Reads Joplin's language. Returns true when it changed.
 async function readLanguage(): Promise<boolean> {
@@ -77,7 +79,7 @@ const conflictNotes = new Map<string, ConflictNote>();
 const ATTACHMENT_CONFLICTS_FOLDERS = new Set(Object.values(LANGUAGES).map(l => l['conflicts.attachmentsFolder']).filter(Boolean));
 let expanded: string[] = [];
 
-// ---- service notebook and Favorites ------------------------------------------
+// ---- service notebook, Favorites and Archive ---------------------------------
 //
 // Favorites (a node at the top of the tree, like Recent) are stored in the
 // note `mapping.json` of the plugin's own notebook `.Tree Panel`, so they
@@ -90,28 +92,61 @@ let expanded: string[] = [];
 // Outside it, Favorites write nothing: a favorite is only a record in the map.
 // When the map can't be read (encrypted, edited, newer format), Favorites are
 // not shown and the note is never written over.
+//
+// The Archive (setting `showArchive`) works the same way: which notebooks are
+// archived is stored in the note `notebooks.json` (notebooks.ts), and archived
+// notebooks are never touched. Only Tree Panel knows about the Archive: in
+// Joplin itself and on other devices without it they are normal notebooks.
+// Both notes go through one store (store.ts).
 const SERVICE_FOLDER_TITLE = '.Tree Panel';
 const MAPPING_TITLE = 'mapping.json';
+const NOTEBOOKS_TITLE = 'notebooks.json';
+const README_TITLE = 'README'; // written once, never read or changed again (see createReadme)
 const FAVORITES_ID = 'ot-favorites'; // the node's key in `expanded`; same id as in panel.js
-interface ServiceNote { id: string; title: string; parent_id: string; created_time: number; encryption_applied: number; is_conflict: number; deleted_time: number; }
 let hiddenFolders = new Set<string>(); // every `.Tree Panel` (live or trashed) and everything below it
 let serviceFolderId = ''; // the one in use: the oldest live top-level `.Tree Panel`
 // A live top-level notebook is not decrypted yet: it may be a `.Tree Panel`
 // from another device, so none is created meanwhile.
 let encryptedTopFolder = false;
 const serviceNotes = new Map<string, ServiceNote>(); // notes in hidden folders, conflict copies included
-let serviceDirty = false; // a service note changed: read the map again
+let serviceDirty = false; // a service note changed: read the stores again
 let notesNeedReload = false; // the hidden set changed: notes must be sorted again
-let mappingId = '';
 // True once loadAll() has read every note: until then serviceNotes is empty
-// and an existing map would look missing (ensureFavoritesStore).
+// and an existing map would look missing (ensureStores).
 let notesLoaded = false;
-let favorites: Favorite[] | null = null; // null: no map, or it can't be read
+// How the stores reach Joplin. A store's `value` is null without its note, or
+// when that can't be read.
+const storeIo: StoreIo = {
+	notes: serviceNotes,
+	folderId: () => serviceFolderId,
+	read: async (id: string) => {
+		try {
+			return await joplin.data.get(['notes', id], { fields: ['id', 'body', 'encryption_applied', 'deleted_time', 'is_conflict', 'updated_time', 'user_updated_time'] });
+		} catch (e) {
+			if (isNotFound(e)) return null;
+			throw e;
+		}
+	},
+	write: async (id: string, body: string) => { await joplin.data.put(['notes', id], null, { body }); },
+	deleteForever: async (id: string) => { await joplin.data.delete(['notes', id], { permanent: '1' }); },
+};
+const favoritesStore = new ServiceStore<Favorite[]>({
+	title: MAPPING_TITLE, parse: parseMapping, body: mappingBody, same: sameFavorites, merge: mergeFavorites,
+}, storeIo);
+const notebooksStore = new ServiceStore<NotebooksData>({
+	title: NOTEBOOKS_TITLE, parse: parseNotebooks, body: notebooksBody, same: sameNotebooks, merge: mergeNotebooks,
+}, storeIo);
+// Notebooks deleted for good on this device: their records are removed. Until
+// then a trashed notebook keeps its record, so restoring it brings it back
+// where it was (into the Archive).
+const notebooksToForget = new Set<string>();
 // Targets deleted on this device (not by synchronisation): their favorites
 // are removed. Other devices get the new map by synchronisation.
 const favoritesToRemove = new Set<string>();
 let syncedSinceStart = false;
-let lastStoreCreated = 0;
+// When a notebook or note of the store was last created, by title: one that
+// doesn't show up is not created again right away.
+const storeCreatedAt = new Map<string, number>();
 const STORE_RETRY_MS = 15000;
 // The Recent node's id in `expanded` (open/closed). Not a Joplin id (those are
 // 32 hex characters), so it can't clash with a notebook.
@@ -506,7 +541,7 @@ async function loadAll() {
 		}
 	}
 	notesLoaded = true;
-	await refreshFavorites();
+	await refreshStores();
 }
 
 function pickService(n: any): ServiceNote {
@@ -567,76 +602,27 @@ async function fetchNote(id: string): Promise<Note | null> {
 	return r && !r.trashed ? r.note : null;
 }
 
-// ---- Favorites store -------------------------------------------------------------
+// ---- stores in `.Tree Panel` ------------------------------------------------------
 //
 // Everything here runs inside exclusive() (the cache queue), so reads and
-// writes of the map never interleave. Each change reads the map again right
-// before writing it: a version that arrived by synchronisation meanwhile is
-// changed, not replaced, and one that can't be read is left alone.
+// writes of a store never interleave. See store.ts for how one is read,
+// changed and merged.
 
-const byAge = (a: ServiceNote, b: ServiceNote) => a.created_time - b.created_time || a.id.localeCompare(b.id);
-
-// The map in use: the oldest live `mapping.json` of the service notebook in use.
-function findMapping(): string {
-	const found = Array.from(serviceNotes.values())
-		.filter(n => n.parent_id === serviceFolderId && !n.deleted_time && !n.is_conflict && n.title === MAPPING_TITLE)
-		.sort(byAge);
-	return found.length ? found[0].id : '';
-}
-
-// The favorites in a map note, or null when the note can't be read as one.
-async function readFavorites(id: string, conflictCopy = false): Promise<Favorite[] | null> {
-	let n: any;
-	try {
-		n = await joplin.data.get(['notes', id], { fields: ['id', 'body', 'encryption_applied', 'deleted_time', 'is_conflict'] });
-	} catch (e) {
-		if (isNotFound(e)) return null;
-		throw e;
-	}
-	if (!n || n.encryption_applied || n.deleted_time || !!n.is_conflict !== conflictCopy) return null;
-	return parseMapping(n.body);
-}
-
-// Changes the map: `change` gets the list as it is stored now. Returns false
-// when there is no readable map (nothing is written then).
-async function writeFavorites(change: (list: Favorite[])=> Favorite[]): Promise<boolean> {
-	if (!mappingId) return false;
-	const current = await readFavorites(mappingId);
-	if (!current) { favorites = null; return false; }
-	const next = change(current);
-	favorites = current;
-	if (sameFavorites(next, current)) return true;
-	await joplin.data.put(['notes', mappingId], null, { body: mappingBody(next) });
-	favorites = next;
-	return true;
-}
-
-// Reads the map again after a change to the service notebook, and folds in
-// conflict copies of it (the same map changed on two devices before they
-// synchronised): their favorites are added, then the copy is deleted.
-// Returns true if the favorites changed.
-async function refreshFavorites(): Promise<boolean> {
+// Reads the stores again after a change to the service notebook. Returns true
+// if anything they hold changed.
+async function refreshStores(): Promise<boolean> {
 	if (!serviceDirty) return false;
 	serviceDirty = false;
-	const before = favorites;
-	mappingId = findMapping();
-	try {
-		favorites = mappingId ? await readFavorites(mappingId) : null;
-		if (favorites) {
-			const copies = Array.from(serviceNotes.values()).filter(n => n.is_conflict && !n.deleted_time && n.title === MAPPING_TITLE).sort(byAge);
-			for (const copy of copies) {
-				const theirs = await readFavorites(copy.id, true);
-				if (!theirs) continue; // can't be read: left as it is
-				if (!await writeFavorites(list => mergeFavorites(list, theirs))) break;
-				await joplin.data.delete(['notes', copy.id], { permanent: '1' });
-				serviceNotes.delete(copy.id);
-			}
+	let changed = false;
+	for (const store of [favoritesStore, notebooksStore]) {
+		const r = await store.refresh();
+		if (r.changed) changed = true;
+		if (r.failed) {
+			serviceDirty = true; // try again on the next poll
+			console.warn(`tree-panel: could not read ${store.spec.title}`, r.failed);
 		}
-	} catch (e) {
-		serviceDirty = true; // try again on the next poll
-		console.warn('tree-panel: could not read the Favorites', e);
 	}
-	return !sameFavorites(before, favorites);
+	return changed;
 }
 
 // Removes the favorites of targets deleted on this device (see
@@ -646,48 +632,102 @@ async function removeDeletedFavorites(): Promise<boolean> {
 	const taken = Array.from(favoritesToRemove);
 	const ids = taken.filter(id => !notes.has(id) && !folders.has(id));
 	// A local copy: TypeScript drops the null check on the module variable inside the callback.
-	const before = favorites;
+	const before = favoritesStore.value;
 	if (!before) return false; // the map can't be read now: kept for later
 	const done = () => { for (const id of taken) favoritesToRemove.delete(id); };
 	if (!ids.some(id => before.some(f => f.id === id))) { done(); return false; }
 	try {
 		// false: the map is gone or unreadable; kept for later.
-		if (await writeFavorites(list => removeFavorites(list, ids))) done();
+		if (await favoritesStore.write(list => removeFavorites(list, ids))) done();
 	} catch (e) {
 		console.warn('tree-panel: could not remove deleted favorites, will retry', e);
 	}
-	return !sameFavorites(before, favorites);
+	return !sameFavorites(before, favoritesStore.value);
 }
 
-// Creates `.Tree Panel` and its map when Favorites are on and there is none.
-// With synchronisation set up, only after a synchronisation has succeeded
-// since Joplin started: the notebook may exist on another device and not be
-// here yet, and a second one would be made. Returns true if it created one.
-async function ensureFavoritesStore(): Promise<boolean> {
-	if (mappingId || !await joplin.settings.value('showFavorites')) return false;
-	if (!notesLoaded || folderSig === null || Date.now() - lastStoreCreated < STORE_RETRY_MS) return false;
+// Removes the records of notebooks deleted for good on this device. One that
+// exists again (or still) keeps its record.
+async function forgetDeletedNotebooks() {
+	if (!notebooksToForget.size) return;
+	const taken = Array.from(notebooksToForget);
+	const ids = taken.filter(id => !folders.has(id) && !trashFolders.has(id));
+	if (!notebooksStore.value) return; // can't be read now: kept for later
+	try {
+		if (await notebooksStore.write(data => removeNotebooks(data, ids))) taken.forEach(id => notebooksToForget.delete(id));
+	} catch (e) {
+		console.warn('tree-panel: could not remove deleted notebooks, will retry', e);
+	}
+}
+
+// The removals still to write after a deletion. Returns true if the panel
+// shows something else now (a notebook deleted for good is gone from it already).
+async function cleanStores(): Promise<boolean> {
+	await forgetDeletedNotebooks();
+	return removeDeletedFavorites();
+}
+
+// Creates `.Tree Panel` and the notes the features turned on need: mapping.json
+// for Favorites, notebooks.json for the Archive. With synchronisation set up,
+// only after a synchronisation has succeeded since Joplin started: the notebook
+// may exist on another device and not be here yet, and a second one would be
+// made. Returns true if it created anything.
+async function ensureStores(): Promise<boolean> {
+	const s = await readSettings(['showFavorites', 'showArchive']);
+	const missing: { title: string; body: string }[] = [];
+	if (s.showFavorites && !favoritesStore.id) missing.push({ title: MAPPING_TITLE, body: mappingBody([]) });
+	if (s.showArchive && !notebooksStore.id) missing.push({ title: NOTEBOOKS_TITLE, body: notebooksBody(emptyNotebooks()) });
+	if (!missing.length || !notesLoaded || folderSig === null) return false;
 	if (Number(await joplin.settings.globalValue('sync.target')) > 0 && !syncedSinceStart) return false;
-	// Something not decrypted yet may be the notebook or the map: wait.
+	// Something not decrypted yet may be the notebook or the note: wait.
 	if (!serviceFolderId && encryptedTopFolder) return false;
 	if (serviceFolderId && Array.from(serviceNotes.values()).some(n => n.parent_id === serviceFolderId && !n.deleted_time && n.encryption_applied)) return false;
-	lastStoreCreated = Date.now();
+	const due = (title: string) => {
+		if (Date.now() - (storeCreatedAt.get(title) || 0) < STORE_RETRY_MS) return false;
+		storeCreatedAt.set(title, Date.now());
+		return true;
+	};
+	let created = false;
 	try {
-		let folderId = serviceFolderId;
-		if (!folderId) {
+		if (!serviceFolderId) {
+			if (!due(SERVICE_FOLDER_TITLE)) return false;
 			const folder = await joplin.data.post(['folders'], null, { title: SERVICE_FOLDER_TITLE, parent_id: '' });
-			folderId = folder.id;
 			await loadFolders();
 			notesNeedReload = false; // a new, empty notebook: no note to sort again
-			if (serviceFolderId !== folderId) return false; // an older one exists after all: the next poll uses it
+			if (serviceFolderId !== folder.id) return false; // an older one exists after all: the next poll uses it
 		}
-		const note = await joplin.data.post(['notes'], null, { title: MAPPING_TITLE, parent_id: folderId, body: mappingBody([]) });
-		serviceNotes.set(note.id, pickService({ ...note, created_time: note.created_time || Date.now() }));
-		serviceDirty = true;
-		await refreshFavorites();
-		return true;
+		for (const { title, body } of missing) {
+			if (!due(title)) continue;
+			await createServiceNote(title, body);
+			created = true;
+		}
+		if (created) {
+			await createReadme();
+			serviceDirty = true;
+			await refreshStores();
+		}
 	} catch (e) {
-		console.warn('tree-panel: could not create the Favorites notebook', e);
-		return false;
+		console.warn('tree-panel: could not create the .Tree Panel notes', e);
+	}
+	return created;
+}
+
+async function createServiceNote(title: string, body: string) {
+	const note = await joplin.data.post(['notes'], null, { title, parent_id: serviceFolderId, body });
+	serviceNotes.set(note.id, pickService({ ...note, created_time: note.created_time || Date.now() }));
+	serviceDirty = true;
+}
+
+// A note that says what `.Tree Panel` is and that it is safe to delete, for
+// anyone who meets it in Joplin's sidebar, on a phone or after removing the
+// plugin. Made along with a store note when there is none, in Joplin's language
+// at that moment; the plugin never reads or changes it. The store works
+// without it, so a failure is only logged.
+async function createReadme() {
+	if (Array.from(serviceNotes.values()).some(n => n.parent_id === serviceFolderId && !n.deleted_time && !n.is_conflict && n.title === README_TITLE)) return;
+	try {
+		await createServiceNote(README_TITLE, tr('readme.body', { mapping: `\`${MAPPING_TITLE}\``, notebooks: `\`${NOTEBOOKS_TITLE}\`` }));
+	} catch (e) {
+		console.warn('tree-panel: could not create the README note', e);
 	}
 }
 
@@ -939,7 +979,7 @@ function takeUnsentIcons(): Record<string, string> {
 const SNAPSHOT_SETTINGS = [
 	'sortMode', 'folderSortMode', 'fontSize', 'customFontFamily', 'fontFamily', 'theme', 'textColor', 'backgroundColor',
 	'showNotebookIcons', 'showNoteCounts', 'showTrash', 'showRecent', 'recentCount',
-	'showCompletedTodos', 'uncompletedTodosOnTop', 'showFavorites', 'showTags', 'viewMode', 'showEmptyTags',
+	'showCompletedTodos', 'uncompletedTodosOnTop', 'showFavorites', 'showArchive', 'showTags', 'viewMode', 'showEmptyTags',
 ];
 
 // ---- tree pushes: only what changed ---------------------------------------------
@@ -1028,7 +1068,10 @@ function snapshot(input: { s: Settings; selected: string; syncState: any }, full
 		notes: listDelta(sentLists.notes, Array.from(notes.values()), full),
 		recent: recentCountFrom(s),
 		// null: no Favorites node (turned off, or the map can't be read).
-		favorites: s.showFavorites && favorites ? favorites : null,
+		favorites: s.showFavorites && favoritesStore.value ? favoritesStore.value : null,
+		// null: turned off. `ready` false: there is no readable notebooks.json yet,
+		// so nothing shows as archived. `values`: { notebook id: archived? }.
+		archive: s.showArchive ? { ready: !!notebooksStore.value, values: archivedValues(notebooksStore.value) } : null,
 		trash: showTrash ? {
 			folders: listDelta(sentLists.trashFolders, Array.from(trashFolders.values()), fullTrash),
 			notes: listDelta(sentLists.trashNotes, Array.from(trashNotes.values()), fullTrash),
@@ -1233,7 +1276,8 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 			: tr('dialog.trashItems', { items: and(what) });
 	}
 
-	const answer = await joplin.views.dialogs.showMessageBox(`${question}\n\n${tr('dialog.trashHint', { n: items.length })}`);
+	const archived = await archivedInside(folderItems.map(f => f.id), inside);
+	const answer = await joplin.views.dialogs.showMessageBox([question, archived, tr('dialog.trashHint', { n: items.length })].filter(Boolean).join('\n\n'));
 	if (answer !== 0) return 0;
 
 	let deleted = 0;
@@ -1249,6 +1293,22 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 		await toast(tr('error.trash', { n: failed }), ToastType.Error);
 	}
 	return deleted;
+}
+
+// Archived notebooks that go to the Trash with the notebooks being deleted: they
+// show in the Archive, not under their parent, so the question names them.
+const ARCHIVED_LIST = 10;
+async function archivedInside(listed: string[], inside: Set<string>): Promise<string> {
+	const data = notebooksStore.value;
+	if (!data || !await joplin.settings.value('showArchive')) return '';
+	const titles = Array.from(inside)
+		.filter(id => !listed.includes(id) && isArchived(data, id, folders) && !isArchived(data, folders.get(id)?.parent_id || '', folders))
+		.map(id => folders.get(id)?.title || tr('common.untitled'))
+		.sort((a, b) => a.localeCompare(b));
+	if (!titles.length) return '';
+	const lines = titles.slice(0, ARCHIVED_LIST).map(t => `• ${t}`);
+	if (titles.length > lines.length) lines.push(tr('conflicts.more', { n: titles.length - lines.length }));
+	return `${tr('dialog.trashArchived', { n: titles.length })}\n${lines.join('\n')}`;
 }
 
 // Call through exclusive().
@@ -1301,11 +1361,36 @@ const beforeIdOf = (raw: unknown): string | null => (typeof raw === 'string' && 
 async function changeFavorites(change: (list: Favorite[])=> Favorite[]): Promise<boolean> {
 	let ok = false;
 	try {
-		ok = await exclusive(() => writeFavorites(change));
+		ok = await exclusive(() => favoritesStore.write(change));
 		if (!ok) await toast(tr('error.favorites'), ToastType.Error);
 	} catch (e) {
 		console.warn('tree-panel: could not change the Favorites', e);
 		await toast(tr('error.favoritesFailed', { error: errorText(e) }), ToastType.Error);
+	} finally {
+		await pushTree();
+	}
+	return ok;
+}
+
+// ---- Archive actions --------------------------------------------------------------
+//
+// Archive and Recover only change notebooks.json: the notebooks themselves, and
+// the notes in them, are never touched.
+
+async function archiveNotebooks(rawIds: unknown, value: boolean): Promise<boolean> {
+	const ids = Array.isArray(rawIds) ? rawIds.filter((id: unknown) => typeof id === 'string' && folders.has(id)) : [];
+	if (!ids.length || !await joplin.settings.value('showArchive')) return false;
+	let ok = false;
+	try {
+		ok = await exclusive(async () => {
+			if (!notebooksStore.id) await ensureStores();
+			return notebooksStore.write(data => setArchived(data, ids, value, folders));
+		});
+		// No note yet: it waits for a synchronisation, or for decryption.
+		if (!ok) await toast(tr(notebooksStore.id ? 'error.archive' : 'error.archiveWait'), notebooksStore.id ? ToastType.Error : ToastType.Info);
+	} catch (e) {
+		console.warn('tree-panel: could not change the Archive', e);
+		await toast(tr('error.archiveFailed', { error: errorText(e) }), ToastType.Error);
 	} finally {
 		await pushTree();
 	}
@@ -1842,7 +1927,13 @@ function toTrashItems(raw: unknown): ItemRef[] {
 // Reloads everything after a Trash action: restoring or deleting moves many
 // items at once (a notebook takes its contents along).
 async function reloadAfterTrash() {
-	await exclusive(loadAll);
+	await exclusive(async () => {
+		const before = Array.from(trashFolders.keys());
+		await loadAll();
+		// Notebooks deleted for good here: their records go too.
+		for (const id of before) if (!folders.has(id) && !trashFolders.has(id)) notebooksToForget.add(id);
+		await forgetDeletedNotebooks();
+	});
 	await pushTree();
 }
 
@@ -1953,8 +2044,8 @@ async function applyEvents(): Promise<boolean> {
 	// when a notebook became or stopped being part of `.Tree Panel` (seen
 	// here or by an earlier loadFolders()).
 	if (notesNeedReload || (foldersChanged && Array.from(notes.values()).some(n => !folders.has(n.parent_id)))) {
-		await loadAll(); // reads the Favorites too
-		await removeDeletedFavorites();
+		await loadAll(); // reads the stores too
+		await cleanStores();
 		return true;
 	}
 
@@ -1979,8 +2070,8 @@ async function applyEvents(): Promise<boolean> {
 	}
 	if (local) markPending();
 	if (!pendingNotes.size) {
-		if (await refreshFavorites()) changed = true;
-		if (await removeDeletedFavorites()) changed = true;
+		if (await refreshStores()) changed = true;
+		if (await cleanStores()) changed = true;
 		return changed;
 	}
 
@@ -1997,7 +2088,7 @@ async function applyEvents(): Promise<boolean> {
 		for (const id of Array.from(localNotes)) if (before.has(id) && !notes.has(id)) favoritesToRemove.add(id);
 		localNotes.clear();
 		pendingNotes.clear();
-		await removeDeletedFavorites();
+		await cleanStores();
 		return true;
 	}
 
@@ -2053,8 +2144,8 @@ async function applyEvents(): Promise<boolean> {
 			notes.set(id, fresh);
 		}
 	}
-	if (await refreshFavorites()) changed = true;
-	if (await removeDeletedFavorites()) changed = true;
+	if (await refreshStores()) changed = true;
+	if (await cleanStores()) changed = true;
 	return changed;
 }
 
@@ -2238,6 +2329,14 @@ joplin.plugins.register({
 				public: true,
 				label: tr('settings.favorites'),
 				description: tr('settings.favoritesHelp'),
+			},
+			showArchive: {
+				section: 'treePanel',
+				value: false,
+				type: SettingItemType.Bool,
+				public: true,
+				label: tr('settings.archive'),
+				description: tr('settings.archiveHelp'),
 			},
 			showTags: {
 				section: 'treePanel',
@@ -2608,6 +2707,10 @@ joplin.plugins.register({
 				return await changeFavorites(list => moveFavorites(list, favoriteIds(msg.ids), beforeIdOf(msg.beforeId)));
 			case 'favRemove':
 				return await changeFavorites(list => removeFavorites(list, favoriteIds(msg.ids)));
+			case 'archive':
+				return await archiveNotebooks(msg.ids, true);
+			case 'recover':
+				return await archiveNotebooks(msg.ids, false);
 			case 'setExpanded':
 				expanded = Array.isArray(msg.expanded) ? msg.expanded.filter((id: unknown) => typeof id === 'string') : [];
 				await joplin.settings.setValue('expandedFolders', JSON.stringify(expanded));
@@ -2674,8 +2777,8 @@ joplin.plugins.register({
 				await joplin.views.panels.postMessage(panel, { name: 'theme', vars: await getThemeVars() });
 			}
 			if (event.keys.includes('showSyncButton')) await pushSync();
-			if (event.keys.includes('showFavorites')) {
-				await exclusive(ensureFavoritesStore);
+			if (event.keys.includes('showFavorites') || event.keys.includes('showArchive')) {
+				await exclusive(ensureStores);
 				await pushTree();
 			}
 			if (event.keys.includes('showTags')) {
@@ -2726,7 +2829,7 @@ joplin.plugins.register({
 			if (!sync.error) {
 				sync.pending = false;
 				sync.last = Date.now();
-				syncedSinceStart = true; // `.Tree Panel` may be created now (ensureFavoritesStore)
+				syncedSinceStart = true; // `.Tree Panel` may be created now (ensureStores)
 			}
 			await saveSyncState();
 			await pushSync();
@@ -2754,7 +2857,7 @@ joplin.plugins.register({
 					foldersUnapplied = false;
 				});
 				await step('tags', async () => { if (await exclusive(pollTags)) pushDue = true; await pushIfDue(); });
-				await step('favorites', async () => { if (await exclusive(ensureFavoritesStore)) pushDue = true; await pushIfDue(); });
+				await step('stores', async () => { if (await exclusive(ensureStores)) pushDue = true; await pushIfDue(); });
 				await step('language', pollLanguage);
 				await step('synchronisation', pushSync); // also catches synchronisation being set up or turned off in Joplin
 			} finally {

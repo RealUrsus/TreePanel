@@ -1,10 +1,11 @@
 # Tree Panel
 
-**An Obsidian-like file explorer for Joplin, with Favorites, Recent notes and real tag management.**
+**An Obsidian-like file explorer for Joplin, with Favorites, an Archive, Recent notes and real tag management.**
 
 One tree replaces both the sidebar and the note list, so your editor gets the room back. Your notebooks and notes are together, the way Obsidian shows folders and files, with more built in:
 
 - **[Favorites](#favorites)**, which Joplin doesn't have: pin the notes and notebooks you use most, in your own order, on all your devices.
+- **[Archive](#archive)**, also missing from Joplin: put finished notebooks out of the way, protected from accidental changes, and bring them back whenever you need them. Nothing moves in Joplin itself.
 - **[Recent](#recent)**: the notes you edited last, always one click away.
 - **[Tags](#tags-view)**, done properly: see every tag with its notes, combine tags to find notes, and create, rename or delete them in place.
 
@@ -12,6 +13,8 @@ One tree replaces both the sidebar and the note list, so your editor gets the ro
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
+> **New in 2.0.0:** The [Archive](#archive): put notebooks you are done with out of the tree, protected from accidental changes, and recover them at any time. Nothing is moved or changed in the standard Joplin. Turn it on in Tools > Options > Tree Panel > Show Archive.
+>
 > **New in 1.3.1:** Tree Panel follows Joplin's language: English, Spanish, Russian and Chinese (Simplified). (Need another language? [Translate it](#add-a-translation) and send a pull request on [GitHub](https://github.com/RealUrsus/TreePanel).) Setup is now one click, and **View > Restore Joplin's sidebar and note list** undoes it.
 >
 > **New in 1.3.0:** [Tags view](#tags-view) with combined AND / OR search, and notebooks sorted by **Recently active**.
@@ -63,6 +66,20 @@ Joplin has never had Favorites. Tree Panel does. Pin the notes and notebooks you
 
 [More about Favorites](#favorites). Off by default: Tools > Options > Tree Panel > Show Favorites.
 
+### An Archive for finished notebooks
+
+Joplin has no archive: a finished project either stays in your way or goes to the Trash. Tree Panel adds the place in between. Archive a notebook and it leaves the tree, with everything in it, until you want it back.
+
+- **Out of the way, not gone:** archived notebooks wait in their own node at the bottom of the tree. You can still open, filter and search their notes.
+- **Safe from accidents:** nothing in the Archive can be renamed, moved or deleted by a stray click or drag.
+- **Back where it was:** Recover returns a notebook to its exact place. Archive or recover a whole notebook, or just one of its sub-notebooks.
+- **Your notebooks stay untouched:** Joplin itself, your phone and your other apps still show them as normal notebooks. Only Tree Panel knows they are archived.
+- **On every device:** the Archive synchronises with Joplin's own synchronisation, like Favorites.
+
+![Archive](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Archive.png)
+
+[More about the Archive](#archive). Off by default: Tools > Options > Tree Panel > Show Archive.
+
 ## Get started
 
 1. In Joplin, go to Tools > Options > Plugins (Joplin > Settings > Plugins on macOS).
@@ -99,6 +116,33 @@ The **Favorites** node at the very top of the tree, above Recent, holds the note
 - **Remove from Favorites** (or the Delete key on a favorite) removes only the favorite. The note or notebook stays where it is, and nothing goes to the Trash.
 - Deleting the note or notebook itself moves it to the Trash as usual and removes its favorite. Restoring it does not bring the favorite back.
 - Favorites are hidden while you type in the filter box. Collapse all and Expand all close and open them with everything else.
+
+## Archive
+
+Joplin has no archive of its own; this one is part of Tree Panel. The **Archive** node, just above the Trash, is for notebooks you are done with but want to keep. Turn it on in Tools > Options > Tree Panel > Show Archive.
+
+- Right-click a notebook and choose **Archive**, or drop it on the Archive node. It leaves the main tree with all its sub-notebooks and notes, and shows in the Archive instead. You can archive several selected notebooks at once.
+- **Only Tree Panel does this.** Nothing moves in Joplin and your notebooks are never changed. In Joplin's own sidebar, on your phone and in Joplin without this plugin they are normal notebooks, in the same place as before.
+- **Archived notebooks are for reading.** Inside the Archive you can open notes, but there is no right-click menu for notes, no new notes, and no renaming, moving or deleting. This protects you from accidents; it is not a lock. The note itself can still be edited in Joplin's editor, and its row in Recent, Favorites, search results or Tags view works as usual.
+- **Recover** (right-click a notebook in the Archive) puts it back in the tree, exactly where it was. You can recover a whole notebook or just one of its sub-notebooks.
+- A sub-notebook can be archived on its own. The Archive then shows the notebooks above it as a path, faded: they are still in the main tree. In the same way, the tree shows the path to a sub-notebook you recovered from an archived notebook.
+
+  ```
+  Tree                 Archive
+  Book 1               Book 1            (the path)
+    Sub-book 2           Sub-book 1      (archived)
+    Sub-book 3
+  ```
+- The filter box also searches the Archive, and search results say when a note is archived. Note counts in the tree leave archived notebooks out.
+- If you delete a notebook that has archived notebooks inside, the confirmation lists them, because they go to the Trash with it.
+- The Archive synchronises to every device where Tree Panel has it turned on. If you turn it off, archived notebooks show in the tree again; Tree Panel remembers them for when you turn it back on.
+
+## The ".Tree Panel" notebook
+
+Favorites and the Archive need a place that synchronises, so Tree Panel keeps its own data in a notebook named `.Tree Panel`. It is created when you turn on Show Favorites or Show Archive (with synchronisation set up, after the next successful synchronisation). Tree Panel hides it; Joplin's sidebar and Joplin on your phone show it.
+
+- `mapping.json` holds your Favorites, `notebooks.json` says which notebooks are archived, and `README` explains the notebook to anyone who finds it. Please leave the two `.json` notes as they are.
+- **It is safe to delete if you stop using Tree Panel.** Your notes and notebooks are not stored in it. If you delete it while you still use Tree Panel, your Favorites and Archive are cleared on all your synchronised devices, and archived notebooks return to the tree.
 
 ## Recent
 
@@ -138,6 +182,7 @@ Right-click a note or notebook for the same actions as in Joplin's sidebar and n
 - **Copy external link** copies a `joplin://` link that opens the note from another application.
 - **Toggle external editing** opens the note in the external editor set in Joplin's options, or stops editing it there.
 - With several items selected (Ctrl/Cmd+click or Shift+click), the menu offers Duplicate, Switch between note and to-do, Tags, Copy links, Export, Move and Delete for all of them.
+- With the Archive turned on, notebooks also offer **Archive**. Notebooks in the Archive offer only **Recover**.
 - Items in the Trash have their own menu: Restore and Delete permanently.
 
 ## Synchronisation button
@@ -176,6 +221,7 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 - Drop a notebook on the toolbar to make it top level; drag a note into the editor to insert a link to it
 - Back and forward through the notes you opened (toolbar arrows, also assignable shortcuts)
 - Delete always asks first and moves items to Joplin's Trash
+- [Archive](#archive) for notebooks you are done with: out of the tree, protected from accidental changes, and easy to recover. Your notebooks are never moved or changed in Joplin (off by default)
 - Trash at the bottom of the tree, as in Joplin's sidebar: open trashed notes, restore them, delete them permanently, or empty the Trash (right-click; Delete in the Trash also deletes permanently, after a confirmation). Drop items on it to delete them. It can be turned off in the options
 - Synchronisation button on the toolbar with the state of your last synchronisation, and a red conflict icon that lists conflicting notes and attachments (see [below](#synchronisation-button))
 

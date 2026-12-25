@@ -107,6 +107,54 @@
 		return { roots, rootNotes: orphanNotes, nodes };
 	}
 
+	// ---- Archive ----
+	// The ids of the archived notebooks. `values`: { id: true | false }, the
+	// stored values: a notebook uses its own, without one it follows its parent,
+	// and at the top level (or in a parent cycle) it is live.
+	function archivedIds(folders, values) {
+		const byId = new Map(folders.map(f => [f.id, f]));
+		const state = new Map();
+		for (const f of folders) {
+			const chain = [];
+			let id = f.id;
+			let value = false;
+			while (id && byId.has(id) && !chain.includes(id)) {
+				if (state.has(id)) { value = state.get(id); break; }
+				chain.push(id);
+				if (values && typeof values[id] === 'boolean') { value = values[id]; break; }
+				id = byId.get(id).parent_id;
+			}
+			chain.forEach(c => state.set(c, value));
+		}
+		return new Set(folders.filter(f => state.get(f.id)).map(f => f.id));
+	}
+
+	// Splits the notebooks and notes between the main tree and the Archive.
+	// Returns { main, archive }, each { folders, notes, activity, paths }, ready
+	// for buildTree. `paths`: ids of notebooks that belong to the other side and
+	// are only there to show where one below them sits; they bring no notes.
+	// `activityNotes`: as for buildTree.
+	function splitArchive(folders, notes, activityNotes, archived) {
+		const byId = new Map(folders.map(f => [f.id, f]));
+		const side = isArchive => {
+			const own = folders.filter(f => archived.has(f.id) === isArchive);
+			const ids = new Set(own.map(f => f.id));
+			const paths = new Set();
+			for (const f of own) {
+				let id = f.parent_id;
+				while (id && byId.has(id) && !ids.has(id) && !paths.has(id)) { paths.add(id); id = byId.get(id).parent_id; }
+			}
+			const mine = n => archived.has(n.parent_id) === isArchive;
+			return {
+				folders: folders.filter(f => ids.has(f.id) || paths.has(f.id)),
+				notes: notes.filter(mine),
+				activity: (activityNotes || notes).filter(mine),
+				paths,
+			};
+		};
+		return { main: side(false), archive: side(true) };
+	}
+
 	// Returns a filtered copy of the tree for a search query, or the tree itself
 	// when the query is empty. A folder stays if its name matches (with all its
 	// contents) or if anything below it matches.
@@ -288,7 +336,7 @@
 		return { tags: chosen, groups: [{ tags: chosen, notes }], count: notes.length };
 	}
 
-	const api = { visibleNotes, buildTree, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, tagList, filterTags, combineTags };
+	const api = { visibleNotes, buildTree, archivedIds, splitArchive, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, tagList, filterTags, combineTags };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.TreePanelLogic = api;
 })(typeof self !== 'undefined' ? self : this);

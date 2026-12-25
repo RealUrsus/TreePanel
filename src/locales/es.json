@@ -65,6 +65,7 @@
 		"other": "{n} resultados"
 	},
 	"search.none": "Sin resultados",
+	"search.archived": "{path} (archivada)",
 	"sort.notebooks": "Libretas",
 	"sort.notes": "Notas",
 	"sort.titleAsc": "Título (A a Z)",
@@ -150,6 +151,14 @@
 	},
 	"menu.removeFavorite": "Quitar de Favoritos",
 	"menu.removeFavorites": "Quitar {n} de Favoritos",
+	"menu.archive": {
+		"=1": "Archivar",
+		"other": "Archivar {n} libretas"
+	},
+	"menu.recover": {
+		"=1": "Recuperar",
+		"other": "Recuperar {n} libretas"
+	},
 	"menu.selected": {
 		"one": "{n} seleccionado",
 		"other": "{n} seleccionados"
@@ -193,11 +202,16 @@
 	"tagsBox.new": "nueva",
 	"tagsBox.create": "Crear la etiqueta \"{title}\"",
 	"tree.trash": "Papelera",
+	"tree.archive": "Archivadas",
+	"tree.archiveHelp": "Haz clic derecho en una libreta > Archivar, o suéltala aquí",
 	"tree.favorites": "Favoritos",
 	"tree.favoritesHelp": "Haz clic derecho en una nota o libreta > Añadir a Favoritos, o suéltala aquí",
 	"tree.recent": "Recientes",
 	"tree.noMatches": "Sin coincidencias",
 	"tree.noNotes": "Todavía no hay notas",
+	"archive.noNewNote": "La nota abierta está archivada. Para añadir notas, abre otra nota o libreta, o recupera esta",
+	"archive.pathInArchive": "No está archivada: solo muestra la ruta a una libreta archivada",
+	"archive.pathInTree": "Está archivada: solo muestra la ruta a una libreta recuperada",
 	"tags.loading": "Cargando etiquetas…",
 	"tags.noMatches": "Ninguna etiqueta coincide",
 	"tags.none": "Todavía no hay etiquetas",
@@ -219,6 +233,10 @@
 		"=1": "Se puede restaurar desde la papelera de Joplin.",
 		"other": "Se pueden restaurar desde la papelera de Joplin."
 	},
+	"dialog.trashArchived": {
+		"one": "También se eliminará {n} libreta archivada:",
+		"other": "También se eliminarán {n} libretas archivadas:"
+	},
 	"dialog.deleteForeverNotebook": "¿Eliminar permanentemente la libreta \"{title}\" y todo su contenido?\n\nEsta acción no se puede deshacer.",
 	"dialog.deleteForeverItems": "¿Eliminar permanentemente {items} con todo su contenido?\n\nEsta acción no se puede deshacer.",
 	"dialog.deleteTag": "¿Quitar la etiqueta \"{title}\" de todas las notas?",
@@ -238,10 +256,13 @@
 		"other": "Eliminar permanentemente: no se pudieron eliminar {n} elementos."
 	},
 	"error.favorites": "No se pueden cambiar los Favoritos ahora: no se puede leer su lista en la libreta \".Tree Panel\".",
+	"error.archive": "No se pueden cambiar las libretas archivadas ahora: no se puede leer su lista en la libreta \".Tree Panel\".",
+	"error.archiveWait": "El archivado aún no está listo. Si usas la sincronización, sincroniza una vez e inténtalo de nuevo.",
 	"error.deleteForeverFailed": "Eliminar permanentemente: {error}",
 	"error.emptyTrashFailed": "Vaciar papelera: {error}",
 	"error.restoreFailed": "Restaurar: {error}",
 	"error.favoritesFailed": "Favoritos: {error}",
+	"error.archiveFailed": "Archivar: {error}",
 	"error.newTagFailed": "Nueva etiqueta: {error}",
 	"error.renameTagFailed": "Renombrar etiqueta: {error}",
 	"error.deleteTagFailed": "Borrar etiqueta: {error}",
@@ -275,6 +296,8 @@
 	"settings.onTopHelp": "Muestra las tareas sin completar antes que las demás notas de cada libreta. También en el menú de orden de la barra de herramientas.",
 	"settings.favorites": "Mostrar Favoritos",
 	"settings.favoritesHelp": "Muestra tus notas y libretas favoritas en la parte superior del árbol (clic derecho > Añadir a Favoritos). Se guardan en una libreta llamada \".Tree Panel\", que Tree Panel oculta, para que se sincronicen con tus otros dispositivos. Si la sincronización está configurada, esa libreta se crea después de la próxima sincronización.",
+	"settings.archive": "Mostrar libretas archivadas",
+	"settings.archiveHelp": "Añade al final del árbol una sección para las libretas que ya no usas (clic derecho en una libreta > Archivar). Allí puedes leerlas, pero no cambiarlas hasta que las recuperes. Solo lo hace Tree Panel: en Joplin y en otros dispositivos siguen siendo libretas normales. La lista de libretas archivadas se guarda en una libreta llamada \".Tree Panel\", que Tree Panel oculta, para que se sincronice con tus otros dispositivos. Si la sincronización está configurada, esa libreta se crea después de la próxima sincronización.",
 	"settings.tags": "Activar la vista de etiquetas",
 	"settings.tagsHelp": "Añade un botón a la izquierda de la barra de herramientas que alterna el panel entre tus libretas y tus etiquetas. Debajo de cada etiqueta están sus notas.",
 	"settings.trash": "Mostrar la papelera",
@@ -293,5 +316,6 @@
 	"settings.fontSize": "Tamaño de fuente (px)",
 	"settings.fontSizeHelp": "Tamaño del texto del árbol. También puedes mantener pulsada la tecla Ctrl (Cmd en macOS) y usar la rueda sobre el árbol.",
 	"settings.syncButton": "Mostrar el botón de sincronización",
-	"settings.syncButtonHelp": "Muestra un botón Sincronizar en el extremo derecho de la barra de herramientas. Su icono indica si todo está sincronizado. Se oculta cuando la sincronización no está configurada en Joplin."
+	"settings.syncButtonHelp": "Muestra un botón Sincronizar en el extremo derecho de la barra de herramientas. Su icono indica si todo está sincronizado. Se oculta cuando la sincronización no está configurada en Joplin.",
+	"readme.body": "Esta libreta pertenece al complemento **Tree Panel** para Joplin. Guarda los datos del propio complemento para que te acompañen en tus otros dispositivos. Tree Panel oculta esta libreta en su árbol.\n\n- {mapping}: tus Favoritos\n- {notebooks}: qué libretas has archivado\n\nTus notas y libretas no se guardan aquí. Las libretas archivadas siguen en su sitio en Joplin: solo Tree Panel las muestra como archivadas.\n\nNo edites, renombres ni muevas estas notas mientras uses Tree Panel.\n\n**¿Ya no usas Tree Panel?** Puedes borrar esta libreta sin problema. Ninguna de tus notas o libretas se borrará ni cambiará.\n\n**¿Todavía lo usas?** Si borras esta libreta, se vacían tus Favoritos y la lista de libretas archivadas de Tree Panel en todos tus dispositivos sincronizados. Las libretas archivadas vuelven al árbol.\n"
 }

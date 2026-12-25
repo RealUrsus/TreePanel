@@ -65,6 +65,7 @@
 		"other": "{n} results"
 	},
 	"search.none": "No results",
+	"search.archived": "{path} (archived)",
 	"sort.notebooks": "Notebooks",
 	"sort.notes": "Notes",
 	"sort.titleAsc": "Title (A to Z)",
@@ -150,6 +151,14 @@
 	},
 	"menu.removeFavorite": "Remove from Favorites",
 	"menu.removeFavorites": "Remove {n} from Favorites",
+	"menu.archive": {
+		"=1": "Archive",
+		"other": "Archive {n} notebooks"
+	},
+	"menu.recover": {
+		"=1": "Recover",
+		"other": "Recover {n} notebooks"
+	},
 	"menu.selected": "{n} selected",
 	"export.pdf": "PDF - PDF File…",
 	"export.md": "MD - Markdown",
@@ -187,11 +196,16 @@
 	"tagsBox.new": "new",
 	"tagsBox.create": "Create tag \"{title}\"",
 	"tree.trash": "Trash",
+	"tree.archive": "Archive",
+	"tree.archiveHelp": "Right-click a notebook > Archive, or drop it here",
 	"tree.favorites": "Favorites",
 	"tree.favoritesHelp": "Right-click a note or notebook > Add to Favorites, or drop it here",
 	"tree.recent": "Recent",
 	"tree.noMatches": "No matches",
 	"tree.noNotes": "No notes yet",
+	"archive.noNewNote": "The open note is in the Archive. Open another note or notebook, or recover this one, to add notes",
+	"archive.pathInArchive": "Not archived: shown only as the path to an archived notebook",
+	"archive.pathInTree": "Archived: shown only as the path to a recovered notebook",
 	"tags.loading": "Loading tags…",
 	"tags.noMatches": "No matching tags",
 	"tags.none": "No tags yet",
@@ -212,6 +226,10 @@
 	"dialog.trashHint": {
 		"=1": "You can restore it from Joplin's Trash.",
 		"other": "You can restore them from Joplin's Trash."
+	},
+	"dialog.trashArchived": {
+		"one": "This also deletes {n} archived notebook:",
+		"other": "This also deletes {n} archived notebooks:"
 	},
 	"dialog.deleteForeverNotebook": "Permanently delete the notebook \"{title}\" and everything in it?\n\nThis cannot be undone.",
 	"dialog.deleteForeverItems": {
@@ -235,10 +253,13 @@
 		"other": "Delete permanently: {n} items could not be deleted."
 	},
 	"error.favorites": "Favorites can't be changed right now: their list in the \".Tree Panel\" notebook can't be read.",
+	"error.archive": "The Archive can't be changed right now: its list in the \".Tree Panel\" notebook can't be read.",
+	"error.archiveWait": "The Archive is not ready yet. If you use synchronisation, synchronise once, then try again.",
 	"error.deleteForeverFailed": "Delete permanently: {error}",
 	"error.emptyTrashFailed": "Empty trash: {error}",
 	"error.restoreFailed": "Restore: {error}",
 	"error.favoritesFailed": "Favorites: {error}",
+	"error.archiveFailed": "Archive: {error}",
 	"error.newTagFailed": "New tag: {error}",
 	"error.renameTagFailed": "Rename tag: {error}",
 	"error.deleteTagFailed": "Delete tag: {error}",
@@ -272,6 +293,8 @@
 	"settings.onTopHelp": "Lists to-dos that are not done before the other notes of each notebook. Also in the sort menu on the toolbar.",
 	"settings.favorites": "Show Favorites",
 	"settings.favoritesHelp": "Shows your favorite notes and notebooks at the top of the tree (right-click > Add to Favorites). They are kept in a notebook named \".Tree Panel\", which Tree Panel hides, so they synchronise to your other devices. With synchronisation set up, that notebook is created after the next synchronisation.",
+	"settings.archive": "Show Archive",
+	"settings.archiveHelp": "Adds an Archive at the bottom of the tree for notebooks you are done with (right-click a notebook > Archive). There you can read them, but not change them until you recover them. Only Tree Panel does this: in Joplin itself and on other devices they stay normal notebooks. The list of archived notebooks is kept in a notebook named \".Tree Panel\", which Tree Panel hides, so it synchronises to your other devices. With synchronisation set up, that notebook is created after the next synchronisation.",
 	"settings.tags": "Enable Tags view",
 	"settings.tagsHelp": "Adds a button at the left of the toolbar that switches the panel between your notebooks and your tags. Under each tag are its notes.",
 	"settings.trash": "Show Trash",
@@ -290,5 +313,6 @@
 	"settings.fontSize": "Font size (px)",
 	"settings.fontSizeHelp": "Text size in the tree. You can also hold Ctrl (Cmd on macOS) and scroll over the tree.",
 	"settings.syncButton": "Show synchronisation button",
-	"settings.syncButtonHelp": "Shows a Synchronise button at the right end of the toolbar. Its icon shows whether everything is synchronised. It is hidden when synchronisation is not set up in Joplin."
+	"settings.syncButtonHelp": "Shows a Synchronise button at the right end of the toolbar. Its icon shows whether everything is synchronised. It is hidden when synchronisation is not set up in Joplin.",
+	"readme.body": "This notebook belongs to the **Tree Panel** plugin for Joplin. It keeps the plugin's own data, so that it follows you to your other devices. Tree Panel hides this notebook in its tree.\n\n- {mapping}: your Favorites\n- {notebooks}: which notebooks you archived\n\nYour own notes and notebooks are not stored here. Archived notebooks stay where they are in Joplin: only Tree Panel shows them in its Archive.\n\nPlease don't edit, rename or move these notes while you use Tree Panel.\n\n**No longer using Tree Panel?** You can safely delete this notebook. None of your notes or notebooks will be deleted or changed.\n\n**Still using it?** Deleting this notebook clears your Favorites and Archive in Tree Panel, on all your synchronised devices. Archived notebooks return to the tree.\n"
 }
