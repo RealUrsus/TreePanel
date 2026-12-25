@@ -3,7 +3,6 @@
 joplin-dev/
 node_modules/
 dist/
-test/
 build/
 publish/
 .test-build/
