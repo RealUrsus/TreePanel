@@ -125,6 +125,13 @@ mark {
 .ot-folder .ot-label { font-weight: 500; }
 .ot-note .ot-label { color: var(--joplin-color-faded, #b0b0b0); }
 .ot-done { text-decoration: line-through; opacity: 0.6; }
+/* A to-do's checkbox; ot-tick: it can be ticked here */
+.ot-todo { flex: none; margin-right: 0.25em; color: var(--joplin-color-faded, #b0b0b0); }
+.ot-tick { cursor: pointer; }
+.ot-tick:hover, .ot-note.ot-selected .ot-todo, .ot-note.ot-multi .ot-todo { color: var(--joplin-color, #fff); }
+/* Shared and Published, after a notebook's name */
+.ot-shareicon { display: inline-flex; vertical-align: -0.12em; margin-left: 0.45em; color: var(--joplin-color-faded, #888); }
+.ot-shareicon svg { width: 0.95em; height: 0.95em; }
 
 .ot-note.ot-selected {
 	background: var(--joplin-selected-color, rgba(127, 109, 242, 0.25));

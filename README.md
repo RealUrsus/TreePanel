@@ -13,6 +13,8 @@ One tree replaces both the sidebar and the note list, so your editor gets the ro
 
 [Plugin page](https://joplinapp.org/plugins/plugin/real.ursus-tree.panel/) · [Source](https://github.com/RealUrsus/TreePanel) · [Report a problem](https://github.com/RealUrsus/TreePanel/issues)
 
+> **New in 2.0.2:** Tick to-dos in the tree with a click or Space. With Joplin Cloud or Joplin Server you can share, publish and leave notebooks and publish notes from the [right-click menu](#right-click-menu), and shared and published notebooks show Joplin's icons. Also new there: Convert to Markdown for HTML notes, and external links to notebooks and tags. Fixed: a shared notebook could be moved into another notebook, which stopped the sharing.
+>
 > **New in 2.0.1:** [Tags view](#tags-view) is on by default: a button at the left of the toolbar switches between your notebooks and your tags. You can hide the filter box (Show filter box in the options), the options are grouped by what they do, and on a new installation the panel is wide enough for the whole toolbar on one line.
 >
 > **New in 2.0.0:** The [Archive](#archive): put notebooks you are done with out of the tree, protected from accidental changes, and recover them at any time. Nothing is moved or changed in the standard Joplin. Turn it on in Tools > Options > Tree Panel > Show Archive.
@@ -181,9 +183,13 @@ Right-click a note or notebook for the same actions as in Joplin's sidebar and n
 | ![Note actions](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Note%20Actions.png) | ![Notebook actions](https://raw.githubusercontent.com/RealUrsus/TreePanel/main/screenshots/Tree%20Panel%20-%20Notebook%20Actions.png) |
 
 - **Export** opens a list of formats. Notes: PDF, Markdown, Markdown + Front Matter, HTML or RAW. Notebooks (with their sub-notebooks): JEX, Markdown, Markdown + Front Matter, HTML or RAW. You then choose the folder to export to. A JEX file is named after the notebook, and an existing file is never overwritten.
-- **Copy external link** copies a `joplin://` link that opens the note from another application.
+- **Copy external link** copies a `joplin://` link that opens the note, notebook or tag from another application.
+- **Convert to Markdown** appears on HTML notes (for example web clippings saved as HTML). Joplin converts the note and puts a copy of the HTML version in the Trash. Needs Joplin 3.5.10 or later.
 - **Toggle external editing** opens the note in the external editor set in Joplin's options, or stops editing it there.
-- With several items selected (Ctrl/Cmd+click or Shift+click), the menu offers Duplicate, Switch between note and to-do, Tags, Copy links, Export, Move and Delete for all of them.
+- **Share notebook**, **Publish notebook** and **Publish note** appear when you synchronise with Joplin Cloud or Joplin Server, on the same notebooks and notes as in Joplin. Sharing a sub-notebook moves it to the top level; that is how Joplin shares. Publish notebook needs Joplin 3.7.10 or later, and a Joplin Cloud Basic account can publish but not share.
+- **Leave notebook** appears on a notebook someone else shared with you. It removes the notebook and its notes from your Joplin for good (they don't go to the Trash); the owner keeps them.
+- Shared and published notebooks have Joplin's **Shared** and **Published** icons after their name. A shared notebook stays at the top level, as in Joplin, so it has no Move. In a notebook shared with you as read-only, the actions that would change it are left out.
+- With several items selected (Ctrl/Cmd+click or Shift+click), the menu offers Duplicate, Switch between note and to-do, Tags, Copy links, Publish, Export, Move and Delete for all of them.
 - With the Archive turned on, notebooks also offer **Archive**. Notebooks in the Archive offer only **Recover**.
 - Items in the Trash have their own menu: Restore and Delete permanently.
 
@@ -213,12 +219,13 @@ When a synchronisation finds **conflicts**, a red icon with broken arrows appear
 - Search box: searches the text of all notes, with Joplin's search syntax, and lists up to 1,000 results (Ctrl/Cmd+F in the panel)
 - Sort notebooks by title (A to Z or Z to A) or by **Recently active**: notebooks with the most recently modified notes first, notes in sub-notebooks included
 - Sort notes by title, modified time or created time, in either direction. Optionally hide completed to-dos or list uncompleted to-dos first
+- Tick to-dos in the tree: click the checkbox, or press Space (also for several selected to-dos)
 
 **Organize**
 - Toolbar buttons for New note, New to-do, New notebook, Sort, Collapse all, Expand all and Synchronise
-- [Right-click menu](#right-click-menu) with everything Joplin's sidebar and note list offer: Rename, Move, Duplicate, Switch between note and to-do, Tags, Copy Markdown or external link, Open in new window, Toggle external editing, Export, Edit notebook, Note properties, Add to Favorites, Delete. Notebooks also offer New note, New to-do and New sub-notebook; items in the Trash offer Restore and Delete permanently
+- [Right-click menu](#right-click-menu) with everything Joplin's sidebar and note list offer: Rename, Move, Duplicate, Switch between note and to-do, Tags, Copy Markdown or external link, Open in new window, Toggle external editing, Convert to Markdown, Export, Edit notebook, Note properties, Add to Favorites, Delete. Notebooks also offer New note, New to-do and New sub-notebook; with Joplin Cloud or Joplin Server there are also Share, Publish and Leave; items in the Trash offer Restore and Delete permanently
 - Select several items with Ctrl+click or Shift+click (Cmd on macOS) and act on all of them
-- Keyboard navigation: click the tree (or press ↓ in the filter or search box), then ↑/↓ and Home/End to move and open, ←/→ to collapse and expand, Enter to open a note in the editor, F2 to rename, Delete to move to the Trash, Shift+↑/↓ and Ctrl/Cmd+A to select
+- Keyboard navigation: click the tree (or press ↓ in the filter or search box), then ↑/↓ and Home/End to move and open, ←/→ to collapse and expand, Enter to open a note in the editor, Space to tick a to-do, F2 to rename, Delete to move to the Trash, Shift+↑/↓ and Ctrl/Cmd+A to select
 - Move notes and notebooks by dragging them onto a notebook, or with **Move** in the right-click menu, which opens a notebook picker
 - Drop a notebook on the toolbar to make it top level; drag a note into the editor to insert a link to it
 - Back and forward through the notes you opened (toolbar arrows, also assignable shortcuts)

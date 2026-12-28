@@ -125,6 +125,22 @@
 		"=1": "Copy external link",
 		"other": "Copy {n} external links"
 	},
+	"sharing.shared": "Shared",
+	"sharing.sharedReadOnly": "Shared (read-only)",
+	"sharing.published": "Published",
+	"sharing.noNewNote": "This notebook is shared with you as read-only: new notes can't be created in it",
+	"error.tickFailed": "Could not change the to-do: {error}",
+	"menu.convertToMarkdown": {
+		"=1": "Convert to Markdown",
+		"other": "Convert {n} notes to Markdown"
+	},
+	"menu.shareNotebook": "Share notebook…",
+	"menu.leaveNotebook": "Leave notebook…",
+	"menu.publishNotebook": "Publish notebook…",
+	"menu.publishNotes": {
+		"=1": "Publish note…",
+		"other": "Publish {n} notes…"
+	},
 	"menu.export": "Export",
 	"menu.exportNotes": {
 		"=1": "Export note",

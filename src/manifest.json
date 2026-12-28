@@ -2,7 +2,7 @@
 	"manifest_version": 1,
 	"id": "real.ursus-tree.panel",
 	"app_min_version": "3.2",
-	"version": "2.0.1",
+	"version": "2.0.2",
 	"name": "Tree Panel",
 	"description": "Obsidian-like file explorer: one tree replaces the sidebar and note list, giving your notes more room. Adds Favorites, Archive, Recent notes and full tag management.",
 	"author": "Real.Ursus",

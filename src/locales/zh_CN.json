@@ -92,6 +92,22 @@
 		"=1": "复制外部链接",
 		"other": "复制 {n} 个外部链接"
 	},
+	"sharing.shared": "已共享",
+	"sharing.sharedReadOnly": "已共享（只读）",
+	"sharing.published": "已发布",
+	"sharing.noNewNote": "此笔记本以只读方式与您共享：无法在其中新建笔记",
+	"error.tickFailed": "无法更改待办：{error}",
+	"menu.convertToMarkdown": {
+		"=1": "转换为 Markdown",
+		"other": "将 {n} 条笔记转换为 Markdown"
+	},
+	"menu.shareNotebook": "共享笔记本…",
+	"menu.leaveNotebook": "离开笔记本…",
+	"menu.publishNotebook": "发布笔记本…",
+	"menu.publishNotes": {
+		"=1": "发布笔记…",
+		"other": "发布 {n} 条笔记…"
+	},
 	"menu.export": "导出",
 	"menu.exportNotes": {
 		"=1": "导出笔记",

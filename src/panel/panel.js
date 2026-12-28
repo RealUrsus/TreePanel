@@ -85,6 +85,10 @@
 	let fullTree = null;
 	let archiveTree = null; // null: no Archive node
 	let archived = new Set(); // ids of all archived notebooks
+	// Sharing (state.sharing), as sets: see rebuild().
+	let shareRoots = new Set(); // shared notebooks: an icon, and they can't be moved
+	let publishedIds = new Set();
+	let readOnlyIds = new Set(); // notebooks someone shared with the user to read only
 	let mainPaths = new Set(); // path rows of the main tree
 	let archivePaths = new Set();
 	let archiveNotes = []; // the shown notes inside, for the counts
@@ -182,6 +186,10 @@
 		newWindow: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8.5 2.5h5v5M13.5 2.5L8 8M11.5 10v2.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1H6" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		external: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="3" width="12" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2 5.5h12M5 8l1.5 1.5L5 11M8 11h3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		exportIt: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 10V2.5M5 5.5l3-3 3 3M3 9.5v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		share: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="12" cy="3.8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="4" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="12" cy="12.2" r="1.8" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.6 7.2l4.8-2.6M5.6 8.8l4.8 2.6" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
+		publish: '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M2.4 8h11.2M8 2.4c3.2 3.2 3.2 8 0 11.2M8 2.4c-3.2 3.2-3.2 8 0 11.2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>',
+		leave: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M7 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H7M6.5 8h7M10.8 5.2L13.5 8l-2.7 2.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		markdown: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="1.5" y="3.5" width="13" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M4 10V6l2 2.2L8 6v4M11 6v4M9.6 8.6L11 10l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		editFolder: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M7 13H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V7" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 8.4a1 1 0 0 1 1.4 1.4l-3.6 3.6-1.9.5.5-1.9z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
 		back2: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 	};
@@ -194,6 +202,12 @@
 	const displayTitle = x => (isEncrypted(x) ? tr('common.encrypted') : titleOf(x));
 	// Whether an item ({ kind, id, trash }) is not decrypted yet.
 	const encryptedItem = it => isEncrypted(itemData(it));
+	// Whether an item is in a notebook someone shared with the user to read only:
+	// Joplin refuses to change it. (Items in the Trash have actions of their own.)
+	const isReadOnly = it => !it.trash && readOnlyIds.has(it.kind === 'folder' ? it.id : (noteById.get(it.id) || {}).parent_id);
+	// Can't be moved: read-only, or the top-level notebook of a share, which
+	// Joplin keeps where it is.
+	const staysPut = it => isReadOnly(it) || (it.kind === 'folder' && shareRoots.has(it.id));
 	// Fills a row label for an encrypted item: lock icon and "Encrypted".
 	function fillEncrypted(span) {
 		span.classList.add('ot-encrypted');
@@ -379,10 +393,13 @@
 	// New note and New to-do go into the notebook open in Joplin, and an open
 	// archived note opens its notebook: off meanwhile, so nothing new lands there.
 	function renderNewButtons() {
-		const off = !!state.selected && inArchive(noteById.get(state.selected));
+		const open = state.selected ? noteById.get(state.selected) : null;
+		const frozen = inArchive(open);
+		// The notebook a new note would go to: the selected one, else the open note's.
+		const readOnly = readOnlyIds.has(fullTree && fullTree.nodes.has(selectedFolder) ? selectedFolder : open ? open.parent_id : '');
 		['toolbar.newNote', 'toolbar.newTodo'].forEach((key, i) => {
-			newButtons[i].disabled = off;
-			newButtons[i].title = off ? tr('archive.noNewNote') : tr(key);
+			newButtons[i].disabled = frozen || readOnly;
+			newButtons[i].title = frozen ? tr('archive.noNewNote') : readOnly ? tr('sharing.noNewNote') : tr(key);
 		});
 	}
 	// Tags view: New tag (makes "Untitled tag" in the tree and opens its name
@@ -621,6 +638,7 @@
 			// Rename is Joplin's own prompt (a new tag is named in the tree, see
 			// newTag); Delete removes the tag from every note (asks first).
 			add(ICON.rename, tr('menu.rename'), '', () => send({ name: 'renameTag', id: item.id }));
+			addExternalLink(add, 'openTag', [item.id]);
 			add(ICON.trash, tr('menu.deleteTag'), 'ot-danger', () => send({ name: 'deleteTag', id: item.id }));
 			placeMenu(x, y);
 			return;
@@ -646,7 +664,9 @@
 		}
 		const data = itemData(item);
 		const encrypted = isEncrypted(data);
-		if (item.kind === 'folder') {
+		// Shared with the user to read only: nothing that would change it.
+		const writable = !isReadOnly(item);
+		if (item.kind === 'folder' && writable) {
 			add(ICON.newNote, tr('toolbar.newNote'), '', () => {
 				expanded.add(item.id);
 				persistExpanded();
@@ -670,32 +690,38 @@
 		if (item.kind === 'note') {
 			if (!encrypted) add(ICON.newWindow, tr('menu.newWindow'), '', () => send({ name: 'openInNewWindow', id: item.id }));
 			// Joplin's toggle: starts external editing, or stops it if it runs.
-			if (!encrypted) add(ICON.external, tr('menu.externalEdit'), '', () => send({ name: 'externalEdit', id: item.id }));
+			if (!encrypted && writable) add(ICON.external, tr('menu.externalEdit'), '', () => send({ name: 'externalEdit', id: item.id }));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 		}
 		// Not decrypted yet: no title to edit, and Joplin can't save it elsewhere.
 		if (!encrypted) {
-			add(ICON.rename, tr('menu.rename'), '', () => startRename(item, row));
-			add(ICON.move, tr('menu.move'), '', () => openMovePicker(one));
+			if (writable) add(ICON.rename, tr('menu.rename'), '', () => startRename(item, row));
+			if (!staysPut(item)) add(ICON.move, tr('menu.move'), '', () => openMovePicker(one));
 		}
 		if (item.kind === 'note') {
-			if (!encrypted) {
+			if (!encrypted && writable) {
 				add(ICON.duplicate, tr('menu.duplicate'), '', () => send({ name: 'duplicateNotes', ids: [item.id] }));
 				add(ICON.switchType, data && data.is_todo ? tr('menu.toNote') : tr('menu.toTodo'), '', () => send({ name: 'toggleNoteType', ids: [item.id] }));
 			}
 			if (!encrypted) add(ICON.tag, tr('menu.tags', { n: 1 }), '', () => openTags([item.id]));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, [item.id]);
+			if (!encrypted && writable) addConvert(add, [item.id]);
+			if (!encrypted) addPublishNotes(add, [item.id]);
 			if (!encrypted) add(ICON.exportIt, tr('menu.export'), 'ot-submenu', () => showExportMenu(x, y, 'note', [item.id], () => showContextMenu(x, y, item, row)));
 			if (!encrypted) add(ICON.info, tr('menu.noteProperties'), '', () => send({ name: 'noteProperties', id: item.id }));
-		} else if (!encrypted) {
-			add(ICON.exportIt, tr('menu.export'), 'ot-submenu', () => showExportMenu(x, y, 'folder', [item.id], () => showContextMenu(x, y, item, row)));
+		} else {
+			if (!encrypted) {
+				addSharingItems(add, item.id);
+				add(ICON.exportIt, tr('menu.export'), 'ot-submenu', () => showExportMenu(x, y, 'folder', [item.id], () => showContextMenu(x, y, item, row)));
+			}
+			addExternalLink(add, 'openFolder', [item.id]);
 		}
 		if (state.favorites) ctx.appendChild(el('div', 'ot-ctxsep'));
 		addFavoriteItem(add, item);
 		if (canArchive([item])) add(ICON.archive, tr('menu.archive', { n: 1 }), '', () => send({ name: 'archive', ids: [item.id] }));
 		// A favorite row: Delete would mean the target, so only the favorite goes.
-		if (!item.favRoot) add(ICON.trash, tr('menu.delete'), 'ot-danger', () => send({ name: 'delete', items: one }));
+		if (!item.favRoot && writable) add(ICON.trash, tr('menu.delete'), 'ot-danger', () => send({ name: 'delete', items: one }));
 		placeMenu(x, y);
 	}
 
@@ -709,16 +735,40 @@
 		else add(ICON.star, tr('menu.addFavorite'), '', () => send({ name: 'favAdd', items: [{ kind: item.kind, id: item.id }] }));
 	}
 
-	// Joplin's external link: opens the note from another application.
-	const externalLinks = ids => ids.map(id => 'joplin://x-callback-url/openNote?id=' + id).join('\n');
+	// Joplin's sharing dialogs, on the notebooks Joplin offers them for
+	// (state.sharing, null when the synchronisation target can't share).
+	function addSharingItems(add, id) {
+		const s = state.sharing;
+		if (!s) return;
+		const open = !s.blocked.includes(id);
+		if (s.share && open) add(ICON.share, tr('menu.shareNotebook'), '', () => send({ name: 'shareFolder', id }));
+		if (s.leave.includes(id)) add(ICON.leave, tr('menu.leaveNotebook'), '', () => send({ name: 'leaveFolder', id }));
+		if (s.publish && open) add(ICON.publish, tr('menu.publishNotebook'), '', () => send({ name: 'publishFolder', id }));
+	}
+	function addPublishNotes(add, ids) {
+		if (state.sharing) add(ICON.publish, tr('menu.publishNotes', { n: ids.length }), '', () => send({ name: 'publishNotes', ids }));
+	}
 
-	// Copy Markdown link(s) and Copy external link(s). The plugin writes the
-	// clipboard: the webview's own clipboard access is not reliable.
+	// Convert to Markdown, for the HTML notes among these (state.canConvert:
+	// Joplin is new enough).
+	const MARKUP_HTML = 2;
+	function addConvert(add, ids) {
+		const html = ids.filter(id => (noteById.get(id) || {}).markup_language === MARKUP_HTML);
+		if (state.canConvert && html.length) add(ICON.markdown, tr('menu.convertToMarkdown', { n: html.length }), '', () => send({ name: 'convertNotes', ids: html }));
+	}
+
+	// Joplin's external links: they open a note, a notebook or a tag (`command`)
+	// from another application. The plugin writes the clipboard: the webview's
+	// own clipboard access is not reliable.
+	const copy = text => { if (text) send({ name: 'copyText', text }); };
+	function addExternalLink(add, command, ids) {
+		add(ICON.link, tr('menu.copyExternalLink', { n: ids.length }), '', () => copy(ids.map(id => 'joplin://x-callback-url/' + command + '?id=' + id).join('\n')));
+	}
+
+	// Copy Markdown link(s) and Copy external link(s) of notes.
 	function addCopyItems(add, noteIds) {
-		const n = noteIds.length;
-		const copy = text => { if (text) send({ name: 'copyText', text }); };
-		add(ICON.link, tr('menu.copyMarkdownLink', { n }), '', () => copy(linksTo(noteIds)));
-		add(ICON.link, tr('menu.copyExternalLink', { n }), '', () => copy(externalLinks(noteIds)));
+		add(ICON.link, tr('menu.copyMarkdownLink', { n: noteIds.length }), '', () => copy(linksTo(noteIds)));
+		addExternalLink(add, 'openNote', noteIds);
 	}
 
 	// Export formats ([format, label key]), with Joplin's names. Notes: exportPdf asks for the file
@@ -770,20 +820,26 @@
 		const plain = items.filter(it => !encryptedItem(it));
 		const plainNotes = plain.filter(it => it.kind === 'note').map(it => it.id);
 		const plainFolders = plain.filter(it => it.kind === 'folder').map(it => it.id);
+		// Nor can items shared to read only, and those can't be deleted either.
+		const ownNotes = plain.filter(it => it.kind === 'note' && !isReadOnly(it)).map(it => it.id);
+		const movable = plain.filter(it => !staysPut(it));
+		const deletable = items.filter(it => !isReadOnly(it));
 		if (noteIds.length) {
-			if (plainNotes.length) {
-				add(ICON.duplicate, tr('menu.duplicateNotes', { n: plainNotes.length }), '', () => send({ name: 'duplicateNotes', ids: plainNotes }));
-				add(ICON.switchType, tr('menu.switchType'), '', () => send({ name: 'toggleNoteType', ids: plainNotes }));
+			if (ownNotes.length) {
+				add(ICON.duplicate, tr('menu.duplicateNotes', { n: ownNotes.length }), '', () => send({ name: 'duplicateNotes', ids: ownNotes }));
+				add(ICON.switchType, tr('menu.switchType'), '', () => send({ name: 'toggleNoteType', ids: ownNotes }));
 			}
 			if (plainNotes.length) add(ICON.tag, tr('menu.tags', { n: plainNotes.length }), '', () => openTags(plainNotes));
 			ctx.appendChild(el('div', 'ot-ctxsep'));
 			addCopyItems(add, noteIds);
+			addConvert(add, ownNotes);
+			if (plainNotes.length) addPublishNotes(add, plainNotes);
 		}
 		// One kind at a time: Joplin exports notes and notebooks with different commands.
 		const reopen = () => showMultiMenu(x, y);
 		if (plainNotes.length) add(ICON.exportIt, tr('menu.exportNotes', { n: plainNotes.length }), 'ot-submenu', () => showExportMenu(x, y, 'note', plainNotes, reopen));
 		if (plainFolders.length) add(ICON.exportIt, tr('menu.exportNotebooks', { n: plainFolders.length }), 'ot-submenu', () => showExportMenu(x, y, 'folder', plainFolders, reopen));
-		if (plain.length) add(ICON.move, tr('menu.moveItems', { n: plain.length }), '', () => openMovePicker(plain));
+		if (movable.length) add(ICON.move, tr('menu.moveItems', { n: movable.length }), '', () => openMovePicker(movable));
 		if (state.favorites) ctx.appendChild(el('div', 'ot-ctxsep'));
 		if (items[0].favRoot) {
 			// Favorite rows (never mixed with others, see groupOf): only the favorites go.
@@ -794,7 +850,7 @@
 		const toAdd = state.favorites ? items.filter(it => !favSet.has(it.id)) : [];
 		if (toAdd.length) add(ICON.star, tr('menu.addFavorites', { n: toAdd.length }), '', () => send({ name: 'favAdd', items: toAdd.map(it => ({ kind: it.kind, id: it.id })) }));
 		if (canArchive(items)) add(ICON.archive, tr('menu.archive', { n }), '', () => send({ name: 'archive', ids: items.map(it => it.id) }));
-		add(ICON.trash, tr('menu.deleteItems', { n }), 'ot-danger', () => send({ name: 'delete', items: items.map(it => ({ kind: it.kind, id: it.id })) }));
+		if (deletable.length) add(ICON.trash, tr('menu.deleteItems', { n: deletable.length }), 'ot-danger', () => send({ name: 'delete', items: deletable.map(it => ({ kind: it.kind, id: it.id })) }));
 		placeMenu(x, y);
 	}
 
@@ -1168,7 +1224,7 @@
 
 	// Whether items (from T.normalizeDrag) can move into a notebook ('' = top
 	// level). Archived notebooks take nothing.
-	const canMoveTo = (items, targetId) => !archived.has(targetId) && T.canDrop(fullTree, items, targetId);
+	const canMoveTo = (items, targetId) => !archived.has(targetId) && !readOnlyIds.has(targetId) && !items.some(staysPut) && T.canDrop(fullTree, items, targetId);
 
 	function markDragged() {
 		if (!drag) return;
@@ -1298,7 +1354,7 @@
 		if (target.fav) return drag.fav || drag.items.some(it => !favSet.has(it.id));
 		if (drag.fav) return false; // a favorite never moves or deletes its target
 		if (target.archive) return drag.items.every(it => it.kind === 'folder' && !archived.has(it.id)); // notebooks only
-		return target.trash ? drag.items.length > 0 : canMoveTo(drag.items, target.id);
+		return target.trash ? drag.items.length > 0 && !drag.items.some(isReadOnly) : canMoveTo(drag.items, target.id);
 	}
 
 	document.addEventListener('dragleave', e => {
@@ -1345,6 +1401,21 @@
 		span.appendChild(document.createTextNode(text.slice(i + q.length)));
 	}
 
+	// A to-do's checkbox. `ot-tick`: a click ticks it (see "to-dos").
+	function todoBox(note, item) {
+		const box = el('span', 'ot-todo' + (canTick(item) ? ' ot-tick' : ''), note.todo_completed ? '☑' : '☐');
+		box.setAttribute('role', 'checkbox');
+		box.setAttribute('aria-checked', note.todo_completed ? 'true' : 'false');
+		return box;
+	}
+
+	// Joplin's Published and Shared icons, after a notebook's name.
+	function addShareIcons(label, id) {
+		const mark = (icon, text) => { const m = el('span', 'ot-shareicon', icon); m.title = text; label.appendChild(m); };
+		if (publishedIds.has(id)) mark(ICON.publish, tr('sharing.published'));
+		if (shareRoots.has(id)) mark(ICON.share, tr(readOnlyIds.has(id) ? 'sharing.sharedReadOnly' : 'sharing.shared'));
+	}
+
 	// `fav`: { root } for a row in the Favorites section (root: the favorite itself).
 	// `tag`: in Tags view, the tag (or result group) the row sits under.
 	// `arch`: a row in the Archive.
@@ -1355,14 +1426,14 @@
 		if (isEncrypted(note)) {
 			fillEncrypted(text);
 		} else {
-			let label = titleOf(note);
-			if (note.is_todo) label = (note.todo_completed ? '☑ ' : '☐ ') + label;
-			fillLabel(text, label, tag ? '' : undefined); // "Filter tags…" matches tag names only
+			fillLabel(text, titleOf(note), tag ? '' : undefined); // "Filter tags…" matches tag names only
 			if (note.is_todo && note.todo_completed) text.classList.add('ot-done');
 		}
+		const item = { kind: 'note', id: note.id, trash: inTrash, recent: inRecent, fav: !!fav, favRoot: !!(fav && fav.root), tag, archive: arch };
 		row.appendChild(el('span', 'ot-chevron ot-spacer'));
+		if (note.is_todo && !isEncrypted(note)) row.appendChild(todoBox(note, item));
 		row.appendChild(text);
-		markRow(row, { kind: 'note', id: note.id, trash: inTrash, recent: inRecent, fav: !!fav, favRoot: !!(fav && fav.root), tag, archive: arch });
+		markRow(row, item);
 		return row;
 	}
 
@@ -1464,6 +1535,7 @@
 		if (iconsOn) row.appendChild(inTrash ? folderIconBox(DEFAULT_ICON) : folderIcon(node.folder));
 		const text = el('span', 'ot-label');
 		if (isEncrypted(node.folder)) fillEncrypted(text); else fillLabel(text, titleOf(node.folder));
+		if (!inTrash) addShareIcons(text, id);
 		row.appendChild(text);
 
 		// Right-aligned like Joplin's sidebar; empty notebooks show no number.
@@ -1819,7 +1891,10 @@
 			row.dataset.id = note.id;
 			const title = el('div', 'ot-resulttitle');
 			if (isEncrypted(note)) fillEncrypted(title);
-			else title.textContent = (note.is_todo ? (note.todo_completed ? '☑ ' : '☐ ') : '') + titleOf(note);
+			else {
+				if (note.is_todo) title.appendChild(todoBox(note, { kind: 'note', id: note.id }));
+				title.appendChild(document.createTextNode(titleOf(note)));
+			}
 			const where = el('div', 'ot-resultpath');
 			where.textContent = folderPath(note.parent_id);
 			row.appendChild(title);
@@ -1881,7 +1956,7 @@
 	// never opens anything. A plain click ends the multiselection.
 	list.addEventListener('click', e => {
 		const row = e.target.closest && e.target.closest('[data-kind]');
-		if (!row || editing || e.target.closest('.ot-chevron')) return;
+		if (!row || editing || e.target.closest('.ot-chevron') || e.target.closest('.ot-tick')) return; // a tick neither selects nor opens
 		const item = rowItem(row);
 		cursor = item;
 		if (isSectionHeader(item)) { clearMulti(); anchor = null; paintCursor(); return; } // never part of a selection
@@ -1912,6 +1987,47 @@
 		anchor = item;
 		paintCursor();
 	}, true);
+
+	// ---- to-dos -------------------------------------------------------------
+	// Ticked with their checkbox or Space, as in Joplin's note list. Not in the
+	// Trash or the Archive, nor in a notebook shared to read only.
+	function canTick(it) {
+		const note = it.kind === 'note' && !it.trash && !it.archive && noteById.get(it.id);
+		return !!note && !!note.is_todo && !isEncrypted(note) && !isReadOnly(it);
+	}
+
+	// Ticks the open to-dos among these items and unticks the completed ones.
+	// Shown at once; the plugin confirms it right after. False: nothing to tick.
+	function tickTodos(items) {
+		const changes = new Map();
+		for (const it of items) {
+			if (!canTick(it) || changes.has(it.id)) continue;
+			const note = noteById.get(it.id);
+			changes.set(it.id, !note.todo_completed);
+			note.todo_completed = note.todo_completed ? 0 : Date.now();
+		}
+		if (!changes.size) return false;
+		if (!state.todos.showCompleted) multi.clear(); // the next action must not include notes that just left the list
+		rebuild();
+		render();
+		send({ name: 'tickTodos', items: Array.from(changes, ([id, done]) => ({ id, done })) });
+		return true;
+	}
+
+	// Space. When the ticked to-do leaves its place (hidden, or sorted below the
+	// open ones), the cursor goes on to the next note, as in Joplin, so several
+	// can be ticked in a row. Unlike there, that note is not opened.
+	function tickWithKey(row, it) {
+		if (multi.size) { tickTodos(Array.from(multi.values())); return; }
+		const stays = results || (state.todos.showCompleted && (it.recent || !state.todos.onTop));
+		const isNote = r => !!r && r.dataset.kind === 'note';
+		const next = isNote(row.nextElementSibling) ? row.nextElementSibling : row.previousElementSibling;
+		if (tickTodos([it]) && !stays && isNote(next)) {
+			cursor = rowItem(next);
+			anchor = cursor;
+			scrollRowIntoView(rowFor(cursor));
+		}
+	}
 
 	// ---- row clicks -------------------------------------------------------
 	// One click, one right-click and one image-error handler for every row
@@ -1973,6 +2089,7 @@
 		const row = e.target.closest && e.target.closest('[data-kind]');
 		if (!row || !list.contains(row)) return;
 		const it = rowItem(row);
+		if (e.target.closest('.ot-tick')) { tickTodos([it]); return; }
 		const chevron = e.target.closest('.ot-chevron');
 		if (chevron && it.kind !== 'note' && !chevron.classList.contains('ot-spacer')) { chevronClick(it); return; }
 		rowClick(row, it);
@@ -2108,6 +2225,8 @@
 	// restored. Recent stays in modified-time order.
 	function rebuild() {
 		noteById = new Map(state.notes.map(n => [n.id, n]));
+		const s = state.sharing || { shared: [], published: [], readOnly: [] };
+		shareRoots = new Set(s.shared); publishedIds = new Set(s.published); readOnlyIds = new Set(s.readOnly);
 		trashNoteById = new Map(state.trash ? state.trash.notes.map(n => [n.id, n]) : []);
 		trashFolderById = new Map(state.trash ? state.trash.folders.map(f => [f.id, f]) : []);
 		shownNotes = T.visibleNotes(state.notes, state.todos.showCompleted);
@@ -2202,7 +2321,7 @@
 		if (!state.todos) state.todos = { showCompleted: true, onTop: true };
 		// Nothing the tree draws changed (only the selection, the navigation or
 		// the synchronisation state): repaint, don't rebuild every row.
-		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, state.archive, showFilter, showIcons, showCounts, state.tagsView]);
+		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, state.archive, state.sharing, showFilter, showIcons, showCounts, state.tagsView]);
 		const same = !initial && !revealSelected && !listsChanged && !Object.keys(sent).length && key === drawnKey;
 		drawnKey = key;
 		if (same) {
@@ -2452,10 +2571,14 @@
 				if (expanded.has(key) || !emptyTag(it)) setOpen(key, !expanded.has(key));
 			}
 			break;
+		case ' ':
+			if (mod || e.altKey || !(multi.size || (it && it.kind === 'note'))) { handled = false; break; }
+			tickWithKey(cur, it);
+			break;
 		case 'F2': {
 			if (it && it.kind === 'tag') { send({ name: 'renameTag', id: it.id }); break; } // Joplin's own prompt
 			const data = it && !it.trash && !it.archive && !it.path && multi.size <= 1 && itemData(it);
-			if (data && !isEncrypted(data)) startRename({ kind: it.kind, id: it.id, title: data.title }, cur);
+			if (data && !isEncrypted(data) && !isReadOnly(it)) startRename({ kind: it.kind, id: it.id, title: data.title }, cur);
 			break;
 		}
 		case 'Delete':
@@ -2469,7 +2592,8 @@
 			if (!items.length) break;
 			// A favorite: only the favorite goes, never its target (no question asked).
 			if (items[0].favRoot) { send({ name: 'favRemove', ids: items.map(x => x.id) }); break; }
-			const refs = items.map(x => ({ kind: x.kind, id: x.id }));
+			const refs = items.filter(x => !isReadOnly(x)).map(x => ({ kind: x.kind, id: x.id }));
+			if (!refs.length) break;
 			// In the Trash, Delete means for good (the plugin or Joplin asks first).
 			send({ name: items[0].trash ? 'deletePermanently' : 'delete', items: refs });
 			break;

@@ -5,13 +5,15 @@ import { LayoutItem, REPLACED_COLUMNS, TOOLBAR_WIDTH, findItem, isTreeFirst, too
 import { Favorite, FavoriteType, parseMapping, mappingBody, addFavorites, moveFavorites, removeFavorites, mergeFavorites, sameFavorites } from './favorites';
 import { NotebooksData, emptyNotebooks, parseNotebooks, notebooksBody, sameNotebooks, mergeNotebooks, archivedValues, isArchived, setArchived, removeNotebooks } from './notebooks';
 import { ServiceNote, ServiceStore, StoreIo } from './store';
+import { Sharing, canTargetShare, isShareRoot, readSharing, sharingView } from './sharing';
+import { versionAtLeast } from './version';
 
 interface Folder { id: string; title: string; parent_id: string; updated_time: number; encryption_applied: number; }
-interface Note { id: string; title: string; parent_id: string; is_todo: number; todo_completed: number; user_updated_time: number; user_created_time: number; encryption_applied: number; }
+interface Note { id: string; title: string; parent_id: string; is_todo: number; todo_completed: number; user_updated_time: number; user_created_time: number; encryption_applied: number; markup_language: number; }
 
 // encryption_applied: the item came through synchronisation and is not
 // decrypted yet (its title is empty). The panel shows "Encrypted" instead.
-const NOTE_FIELDS = ['id', 'title', 'parent_id', 'is_todo', 'todo_completed', 'user_updated_time', 'user_created_time', 'encryption_applied'];
+const NOTE_FIELDS = ['id', 'title', 'parent_id', 'is_todo', 'todo_completed', 'user_updated_time', 'user_created_time', 'encryption_applied', 'markup_language'];
 // Icons are not in this list: they are fetched and sent separately (see icons).
 const FOLDER_FIELDS = ['id', 'title', 'parent_id', 'updated_time', 'encryption_applied'];
 // Extra fields needed when a single note is fetched by id. Joplin's list
@@ -66,6 +68,9 @@ const notes = new Map<string, Note>();
 // tree, never mixed with the notebooks above.
 const trashFolders = new Map<string, Folder>();
 const trashNotes = new Map<string, Note>();
+// share_id and is_shared of the live notebooks that have one (see sharing).
+// Kept apart from `folders`, which go to the panel: it has no use for the ids.
+const folderShares = new Map<string, { share_id: string; is_shared: number }>();
 // Synchronisation conflicts, for the conflict icon next to the synchronisation button.
 // Joplin keeps the local version of a conflicting note as a copy with
 // is_conflict = 1 (shown in its virtual "Conflicts" folder; the list endpoints
@@ -432,9 +437,9 @@ async function pollFolders(): Promise<boolean> {
 // Reloads the folders if they changed. Returns true if they did.
 async function loadFolders(): Promise<boolean> {
 	// Trashed notebooks come too (include_deleted), so trashing and restoring change the signature.
-	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time', 'created_time'], { include_deleted: '1' });
+	const all: any[] = await fetchAll(['folders'], [...FOLDER_FIELDS, 'deleted_time', 'created_time', 'share_id', 'is_shared'], { include_deleted: '1' });
 	// encryption_applied: decryption does not change updated_time.
-	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}:${f.encryption_applied ? 1 : 0}`).sort().join('|');
+	const sig = all.map(f => `${f.id}:${f.parent_id}:${f.updated_time}:${f.deleted_time ? 1 : 0}:${f.encryption_applied ? 1 : 0}:${f.share_id || ''}:${f.is_shared ? 1 : 0}`).sort().join('|');
 	folderNewest = all.length ? String(all.reduce((m, f) => Math.max(m, Number(f.updated_time) || 0), 0)) : '';
 	folderFullCheckAt = Date.now() + FOLDER_FULL_CHECK_MS;
 	if (sig === folderSig) return false;
@@ -462,6 +467,8 @@ async function loadFolders(): Promise<boolean> {
 	const before = Array.from(folders.keys());
 	folders.clear();
 	for (const f of rows) folders.set(f.id, f);
+	folderShares.clear();
+	for (const f of all) if ((f.share_id || f.is_shared) && folders.has(f.id)) folderShares.set(f.id, { share_id: f.share_id || '', is_shared: f.is_shared ? 1 : 0 });
 	trashFolders.clear();
 	for (const f of all) if (f.deleted_time && !hidden.has(f.id)) trashFolders.set(f.id, strip(f));
 	// A notebook trashed or deleted on this device loses its favorite.
@@ -865,6 +872,7 @@ function sortFrom(s: Settings) {
 function sameNote(a: Note, b: Note, sortField: string, watchUpdated = false) {
 	if (a.title !== b.title || a.parent_id !== b.parent_id || a.is_todo !== b.is_todo || a.todo_completed !== b.todo_completed) return false;
 	if (!!a.encryption_applied !== !!b.encryption_applied) return false;
+	if (a.markup_language !== b.markup_language) return false; // decides Convert to Markdown
 	if ((sortField === 'updated' || watchUpdated) && a.user_updated_time !== b.user_updated_time) return false;
 	if (sortField === 'created' && a.user_created_time !== b.user_created_time) return false;
 	return true;
@@ -1035,6 +1043,7 @@ async function snapshotInput() {
 		readSettings(SNAPSHOT_SETTINGS),
 		selectedNoteId(),
 		syncView(),
+		loadSharing(),
 	]);
 	return { s, selected, syncState };
 }
@@ -1064,6 +1073,8 @@ function snapshot(input: { s: Settings; selected: string; syncState: any }, full
 		showIcons: !!s.showNotebookIcons,
 		showCounts: !!s.showNoteCounts,
 		sync: syncState,
+		sharing: currentSharing(), // null: the synchronisation target can't share
+		canConvert: versionAtLeast(joplinVersion, CONVERT_VERSION), // Convert to Markdown
 		folders: listDelta(sentLists.folders, Array.from(folders.values()), full),
 		icons: takeUnsentIcons(),
 		notes: listDelta(sentLists.notes, Array.from(notes.values()), full),
@@ -1158,7 +1169,7 @@ async function renameItem(kind: string, id: unknown, title: unknown): Promise<bo
 		// Through the cache queue, like every change to the cache (see exclusive()).
 		return await exclusive(async () => {
 			const item = kind === 'folder' ? folders.get(id) : notes.get(id);
-			if (!item || item.encryption_applied) return false; // not decrypted yet: nothing to rename
+			if (!item || item.encryption_applied || isReadOnly(kind, id)) return false; // not decrypted yet: nothing to rename
 			await joplin.data.put([kind === 'folder' ? 'folders' : 'notes', id], null, { title: name });
 			item.title = name;
 			return true;
@@ -1215,20 +1226,28 @@ async function moveItems(rawItems: unknown, targetId: unknown): Promise<number> 
 
 // Call through exclusive().
 async function moveInCache(items: ItemRef[], targetId: string): Promise<number> {
-	if (targetId && !folders.has(targetId)) return 0;
+	if (targetId && (!folders.has(targetId) || isReadOnly('folder', targetId))) return 0;
 	const movingFolders = new Set(items.filter(i => i.kind === 'folder').map(i => i.id));
 	const insideMoved = (folderId: string) => isInsideAny(folderId, movingFolders);
 	let moved = 0;
 	for (const { kind, id } of items) {
 		const isFolder = kind === 'folder';
 		const item = isFolder ? folders.get(id) : notes.get(id);
-		if (!item || item.encryption_applied) continue; // not decrypted yet
+		if (!item || item.encryption_applied || isReadOnly(kind, id)) continue; // not decrypted yet, or shared to read only
 		const parent = item.parent_id || '';
+		const share = isFolder ? folderShares.get(id) : undefined;
+		// Joplin refuses this one (Folder.canNestUnder), the data API does not:
+		// inside another notebook, a shared notebook would stop being shared.
+		if (share && isShareRoot({ parent_id: parent, share_id: share.share_id })) continue;
 		if (parent === targetId || insideMoved(parent)) continue;
 		if (!isFolder && !targetId) continue; // a note always lives in a notebook
 		if (isFolder && targetId && folderAndDescendants(id).includes(targetId)) continue;
 		try {
-			await joplin.data.put([isFolder ? 'folders' : 'notes', id], null, { parent_id: targetId });
+			// A notebook leaving a share for the top level: its share_id goes at once,
+			// as in Folder.moveToFolder, or Joplin takes it for a share of its own.
+			const leavesShare = !!share && !!share.share_id && !targetId;
+			await joplin.data.put([isFolder ? 'folders' : 'notes', id], null, leavesShare ? { parent_id: targetId, share_id: '' } : { parent_id: targetId });
+			if (share && leavesShare) share.share_id = '';
 			item.parent_id = targetId;
 			moved++;
 		} catch (e) {
@@ -1248,7 +1267,7 @@ async function deleteItems(rawItems: unknown): Promise<number> {
 	const items = all.filter(i => {
 		const item = i.kind === 'folder' ? folders.get(i.id) : notes.get(i.id);
 		const key = i.kind + ':' + i.id;
-		if (!item || seen.has(key) || isInsideAny(item.parent_id || '', folderSet)) return false;
+		if (!item || seen.has(key) || isReadOnly(i.kind, i.id) || isInsideAny(item.parent_id || '', folderSet)) return false;
 		seen.add(key);
 		return true;
 	});
@@ -1822,8 +1841,7 @@ async function deleteTag(id: unknown): Promise<boolean> {
 // Duplicate, switch type, new window, external editing, export and Edit
 // notebook all run Joplin's own commands. joplin.commands.execute() does not
 // check a command's enabled state, so the items Joplin would refuse (trashed,
-// not decrypted yet) are left out here. Read-only shared notes can't be
-// recognised from a plugin: Joplin refuses to save them and the error is shown.
+// not decrypted yet, or in a notebook shared to read only) are left out here.
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const errorText = (e: unknown) => (e && (e as any).message ? (e as any).message : String(e));
@@ -1854,6 +1872,50 @@ function liveNoteIds(raw: unknown): string[] {
 function liveFolderIds(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
 	return Array.from(new Set(raw.filter((id: unknown) => { const f = typeof id === 'string' ? folders.get(id) : undefined; return !!f && !f.encryption_applied; }))) as string[];
+}
+
+// The same without the notes the user can't change.
+const writableNoteIds = (raw: unknown) => liveNoteIds(raw).filter(id => !isReadOnly('note', id));
+const writableFolder = (id: unknown): id is string => typeof id === 'string' && folders.has(id) && !isReadOnly('folder', id);
+
+// Ticks or unticks to-dos, as the checkbox and Space do in Joplin's note list.
+// Each item says what it becomes, so a second click on its way changes nothing.
+async function tickTodos(raw: unknown) {
+	const wanted = new Map<string, boolean>();
+	if (Array.isArray(raw)) for (const i of raw) if (i && typeof i.id === 'string') wanted.set(i.id, !!i.done);
+	const ids = writableNoteIds(Array.from(wanted.keys()));
+	let error: unknown = null;
+	try {
+		await exclusive(async () => {
+			for (const id of ids) {
+				const note = notes.get(id);
+				const done = wanted.get(id);
+				if (!note || !note.is_todo || !!note.todo_completed === done) continue;
+				const time = done ? Date.now() : 0;
+				try {
+					await joplin.data.put(['notes', id], null, { todo_completed: time });
+					note.todo_completed = time;
+				} catch (e) {
+					console.warn('tree-panel: could not tick a to-do', e);
+					error = e;
+				}
+			}
+		});
+	} finally {
+		// The panel showed it ticked already: send it either way (see renameItem).
+		wanted.forEach((_done, id) => resendItem('note', id));
+		await pushTree();
+	}
+	if (error) await toast(tr('error.tickFailed', { error: errorText(error) }), ToastType.Error);
+}
+
+// Joplin's "Convert to Markdown" (HTML notes only; it skips the others). The
+// command is older, but takes a list only from this version on.
+const CONVERT_VERSION = '3.5.10';
+const MARKUP_HTML = 2;
+async function convertNotes(raw: unknown) {
+	const ids = writableNoteIds(raw).filter(id => notes.get(id)?.markup_language === MARKUP_HTML);
+	if (ids.length && versionAtLeast(joplinVersion, CONVERT_VERSION)) await runCommand('convertNoteToMarkdown', ids);
 }
 
 // Formats offered by Export, with Joplin's names for them. They are fixed:
@@ -1903,6 +1965,91 @@ async function exportFolders(rawIds: unknown, format: unknown) {
 	// exportFolders needs a file path for JEX and a folder for the others.
 	const target = format === 'jex' ? await jexPath(dir, ids.length === 1 ? folders.get(ids[0])?.title || '' : '') : dir;
 	if (await runCommand('exportFolders', ids, format, target)) await toast(tr('export.notebooksDone', { n: ids.length, path: target }), ToastType.Success);
+}
+
+// ---- sharing --------------------------------------------------------------------
+//
+// Share notebook, Leave notebook, Publish notebook and Publish note run
+// Joplin's own commands and dialogs. Which of them an item gets is decided in
+// sharing.ts, from Joplin's settings (its share state is one of them,
+// `sync.shareCache`) and each notebook's share_id.
+
+let sharing: Sharing | null = null;
+let joplinVersion = '';
+
+// Reads the sharing state. Returns true if it changed. Called with every tree
+// push and by the poll: plugins aren't told when Joplin's settings change.
+// One setting at a time: globalValues() came with Joplin 3.3.4.
+async function loadSharing(): Promise<boolean> {
+	const get = (key: string) => joplin.settings.globalValue(key);
+	let fresh: Sharing | null = null;
+	try {
+		if (!joplinVersion) joplinVersion = String((await joplin.versionInfo()).version || '');
+		const target = await get('sync.target');
+		if (canTargetShare(target)) {
+			const [userId, shareCache, accountType] = await Promise.all([get('sync.userId'), get('sync.shareCache'), get('sync.10.accountType')]);
+			fresh = readSharing({ target, userId, accountType, shareCache, version: joplinVersion });
+		}
+	} catch (e) {
+		console.warn('tree-panel: could not read the sharing state', e);
+		return false; // keep the current one
+	}
+	if (JSON.stringify(fresh) === JSON.stringify(sharing)) return false;
+	sharing = fresh;
+	return true;
+}
+
+// All notebooks: one inside a published notebook has nothing of its own to tell.
+const currentSharing = () => sharingView(sharing, Array.from(folders.values(), f => ({
+	id: f.id, parent_id: f.parent_id || '', share_id: '', is_shared: 0, ...folderShares.get(f.id),
+})));
+
+// Whether an item is in a notebook someone shared with the user to read only.
+// Joplin refuses to change those. A note follows its notebook, as its own
+// share_id does (Folder.updateNoteShareIds).
+function isReadOnly(kind: string, id: string): boolean {
+	if (!sharing || !sharing.readOnlyShares.length) return false;
+	const share = folderShares.get(kind === 'folder' ? id : notes.get(id)?.parent_id || '');
+	return !!share && sharing.readOnlyShares.includes(share.share_id);
+}
+
+async function publishNotes(rawIds: unknown) {
+	const ids = liveNoteIds(rawIds);
+	if (ids.length && currentSharing()) await runCommand('showShareNoteDialog', ids);
+}
+
+async function shareNotebook(rawId: unknown) {
+	const [id] = liveFolderIds([rawId]);
+	const view = currentSharing();
+	if (id && view && view.share && !view.blocked.includes(id)) await runCommand('showShareFolderDialog', id);
+}
+
+async function publishNotebook(rawId: unknown) {
+	const [id] = liveFolderIds([rawId]);
+	const view = currentSharing();
+	if (id && view && view.publish && !view.blocked.includes(id)) await runCommand('showPublishFolderDialog', id);
+}
+
+// Joplin asks first, checks with the server that the share is someone else's,
+// and shows its own error. The notebook and everything in it is then deleted
+// here for good (not to the Trash), so their favorites and records go too.
+async function leaveNotebook(rawId: unknown) {
+	const [id] = liveFolderIds([rawId]);
+	const view = currentSharing();
+	if (!id || !view || !view.leave.includes(id)) return;
+	const inside = new Set(folderAndDescendants(id));
+	const noteIds = Array.from(notes.values()).filter(n => inside.has(n.parent_id)).map(n => n.id);
+	if (!await runCommand('leaveSharedFolder', id)) return;
+	await exclusive(async () => {
+		// The command also returns when the user cancelled or it failed.
+		if (await loadFolders()) foldersUnapplied = true; // for the next poll, if this stops here
+		if (folders.has(id)) return;
+		await loadAll();
+		inside.forEach(f => { favoritesToRemove.add(f); notebooksToForget.add(f); });
+		noteIds.forEach(n => favoritesToRemove.add(n));
+		await cleanStores();
+	});
+	await pushTree();
 }
 
 // ---- Trash ----------------------------------------------------------------------
@@ -2590,11 +2737,10 @@ joplin.plugins.register({
 				return;
 			case 'newSubFolder':
 				// Joplin's own "New notebook" dialog, with the parent preset.
-				if (typeof msg.id === 'string' && folders.has(msg.id)) await runCommand('newFolder', msg.id);
+				if (writableFolder(msg.id)) await runCommand('newFolder', msg.id);
 				return;
 			case 'newNoteIn':
-				if (typeof msg.id !== 'string' || !folders.has(msg.id)) return;
-				await newNote(msg.id, !!msg.todo);
+				if (writableFolder(msg.id)) await newNote(msg.id, !!msg.todo);
 				return;
 			case 'newNote':
 				await newNote('', !!msg.todo);
@@ -2669,12 +2815,12 @@ joplin.plugins.register({
 				if (!await joplin.settings.value('showTags')) return false;
 				return await saveNoteTags(msg.ids, msg.add, msg.remove);
 			case 'duplicateNotes': {
-				const ids = liveNoteIds(msg.ids);
+				const ids = writableNoteIds(msg.ids);
 				if (ids.length) await runCommand('duplicateNote', ids);
 				return;
 			}
 			case 'toggleNoteType': {
-				const ids = liveNoteIds(msg.ids);
+				const ids = writableNoteIds(msg.ids);
 				if (ids.length) await runCommand('toggleNoteType', ids);
 				return;
 			}
@@ -2683,7 +2829,7 @@ joplin.plugins.register({
 				return;
 			case 'externalEdit': {
 				// Starts external editing, or stops it if the note is already open there.
-				const ids = liveNoteIds([msg.id]);
+				const ids = writableNoteIds([msg.id]);
 				if (ids.length) await runCommand('toggleExternalEditing', ids[0]);
 				return;
 			}
@@ -2694,9 +2840,21 @@ joplin.plugins.register({
 			case 'editFolder': {
 				// Joplin's own notebook dialog: title, icon, parent.
 				const ids = liveFolderIds([msg.id]);
-				if (ids.length) await runCommand('openFolderDialog', { folderId: ids[0] });
+				if (ids.length && writableFolder(ids[0])) await runCommand('openFolderDialog', { folderId: ids[0] });
 				return;
 			}
+			case 'tickTodos':
+				return await tickTodos(msg.items);
+			case 'convertNotes':
+				return await convertNotes(msg.ids);
+			case 'publishNotes':
+				return await publishNotes(msg.ids);
+			case 'shareFolder':
+				return await shareNotebook(msg.id);
+			case 'publishFolder':
+				return await publishNotebook(msg.id);
+			case 'leaveFolder':
+				return await leaveNotebook(msg.id);
 			case 'setTodoOption': {
 				const key = msg.key === 'showCompleted' ? 'showCompletedTodos' : msg.key === 'onTop' ? 'uncompletedTodosOnTop' : '';
 				if (key) await joplin.settings.setValue(key, !!msg.value); // onChange pushes the tree
@@ -2900,6 +3058,7 @@ joplin.plugins.register({
 				});
 				await step('tags', async () => { if (await exclusive(pollTags)) pushDue = true; await pushIfDue(); });
 				await step('stores', async () => { if (await exclusive(ensureStores)) pushDue = true; await pushIfDue(); });
+				await step('sharing', async () => { if (await loadSharing()) pushDue = true; await pushIfDue(); });
 				await step('language', pollLanguage);
 				await step('synchronisation', pushSync); // also catches synchronisation being set up or turned off in Joplin
 			} finally {

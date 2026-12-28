@@ -125,6 +125,22 @@
 		"=1": "Copiar enlace externo",
 		"other": "Copiar {n} enlaces externos"
 	},
+	"sharing.shared": "Compartida",
+	"sharing.sharedReadOnly": "Compartida (solo lectura)",
+	"sharing.published": "Publicada",
+	"sharing.noNewNote": "Esta libreta se compartió contigo como solo lectura: no se pueden crear notas en ella",
+	"error.tickFailed": "No se pudo cambiar la tarea: {error}",
+	"menu.convertToMarkdown": {
+		"=1": "Convertir a Markdown",
+		"other": "Convertir {n} notas a Markdown"
+	},
+	"menu.shareNotebook": "Compartir libreta…",
+	"menu.leaveNotebook": "Dejar la libreta…",
+	"menu.publishNotebook": "Publicar libreta…",
+	"menu.publishNotes": {
+		"=1": "Publicar nota…",
+		"other": "Publicar {n} notas…"
+	},
 	"menu.export": "Exportar",
 	"menu.exportNotes": {
 		"=1": "Exportar nota",
