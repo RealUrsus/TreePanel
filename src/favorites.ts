@@ -5,7 +5,7 @@
 export type FavoriteType = 'note' | 'folder';
 export interface Favorite { id: string; type: FavoriteType; }
 
-export const MAPPING_FORMAT = 1;
+const MAPPING_FORMAT = 1;
 
 const HEADER = 'This note is managed by the Tree Panel plugin: it stores your Tree Panel Favorites, which follow you to your other devices. Please do not edit or move it.';
 

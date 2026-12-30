@@ -1,5 +1,6 @@
 (function() {
 	const T = window.TreePanelLogic;
+	const Q = window.TreePanelQuery;
 	const app = document.getElementById('app');
 
 	// ---- language ---------------------------------------------------------
@@ -69,9 +70,20 @@
 	const FAV_ID = 'ot-favorites'; // its key in `expanded`; same id as in index.ts
 	// A favorite notebook's open state is its own, apart from the tree's.
 	const favKey = id => 'fav:' + id;
-	let favList = []; // [{ fav, data, node }] for targets that exist now
+	let favList = []; // [{ data, node }] (node: null for a note) for targets that exist now
 	let favSet = new Set(); // ids of all favorites, shown or not
 	let trashCounts = null;
+	// The Searches node, below Recent: the saved searches (state.searches; null
+	// hides the node). An open search lists its notes: the notes themselves, as in
+	// Recent, with data-tag 'search:<id>' (also its open state in `expanded`).
+	// See "saved searches" for how they run.
+	const SEARCHES_ID = 'ot-searches'; // its key in `expanded`; same id as in index.ts
+	const searchKey = id => 'search:' + id;
+	const inSearch = it => !!it && !!it.tag && it.tag.startsWith('search:');
+	const searchById = id => (state.searches || []).find(s => s.id === id);
+	const searchTitle = s => s.alias || s.query;
+	const searchRuns = new Map(); // search id -> what it found (runSearches)
+	let pendingSearchReveal = ''; // a search just saved, to scroll to once it is drawn
 	// The Archive node, above the Trash (state.archive; null: turned off). Its
 	// notebooks are real, live ones drawn apart from the main tree: `tree` holds
 	// the live side, `archiveTree` the archived one, `fullTree` all of them (for
@@ -138,7 +150,7 @@
 	// What a multiselection may hold together: never trashed, favorite, archived and other rows mixed.
 	const groupOf = it => (it.trash ? 'trash' : it.favRoot ? 'fav' : it.archive ? 'archive' : 'live');
 	// Rows with no action of their own are never part of one.
-	const selectable = it => !isSectionHeader(it) && !it.path && !(it.archive && it.kind === 'note');
+	const selectable = it => !isSectionHeader(it) && it.kind !== 'search' && !it.path && !(it.archive && it.kind === 'note');
 	function followNoteFolder(noteId) {
 		const note = noteId && noteById.get(noteId);
 		if (note && note.parent_id) { selectedFolder = note.parent_id; return; }
@@ -154,6 +166,7 @@
 		forward: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		newNote: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M7 3H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.2 2.8a1.2 1.2 0 0 1 1.7 1.7L8 10.4l-2.2.5.5-2.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 		newTodo: '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 8.2l1.8 1.8 3.3-3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+		bookmark: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 2.5h7a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.3 2.9V3.3a.8.8 0 0 1 .8-.8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
 		notebooks: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
 		newTag: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 3v3.2a1 1 0 0 0 .3.7l5 5a1 1 0 0 0 1.4 0l1.3-1.3M2 3a1 1 0 0 1 1-1h3.2a1 1 0 0 1 .7.3l3.3 3.3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4.7" cy="4.7" r=".9" fill="currentColor"/><path d="M12.3 8.5v5M9.8 11h5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
 		emptyTags: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 3.5v3.6a1 1 0 0 0 .3.7l5.4 5.4a1 1 0 0 0 1.4 0l3.6-3.6a1 1 0 0 0 0-1.4L7.8 2.8a1 1 0 0 0-.7-.3H3.5a1 1 0 0 0-1 1z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" stroke-dasharray="1.6 1.4"/><circle cx="5.3" cy="5.3" r="1" fill="currentColor"/></svg>',
@@ -270,18 +283,31 @@
 	}
 	const persistExpanded = () => send({ name: 'setExpanded', expanded: Array.from(expanded) });
 
-	function el(tag, cls, html) {
+	// Each icon is parsed once and then copied: a render makes one per row.
+	const svgNodes = new Map(); // the icon's text -> its element
+	function svgNode(svg) {
+		if (!svgNodes.has(svg)) {
+			const box = document.createElement('template');
+			box.innerHTML = svg;
+			svgNodes.set(svg, box.content.firstChild);
+		}
+		return document.importNode(svgNodes.get(svg), true);
+	}
+
+	// `content`: one of our icons, or a text.
+	function el(tag, cls, content) {
 		const e = document.createElement(tag);
 		if (cls) e.className = cls;
-		if (html !== undefined) e.innerHTML = html;
+		if (content && content.startsWith('<svg ')) e.appendChild(svgNode(content));
+		else if (content) e.textContent = content;
 		return e;
 	}
 
 	// Buttons with a fixed tooltip, and its key: see relabel().
 	const labelled = [];
 	// `key`: the tooltip's key; '' when the caller sets the tooltip itself.
-	function iconButton(key, html, onClick) {
-		const b = el('button', 'ot-iconbtn', html);
+	function iconButton(key, icon, onClick) {
+		const b = el('button', 'ot-iconbtn', icon);
 		if (key) { b.title = tr(key); labelled.push([b, key]); }
 		b.addEventListener('click', onClick);
 		return b;
@@ -312,11 +338,17 @@
 
 	// Search box: like the one above Joplin's note list. Searches note titles and
 	// text in all notebooks, as you type, and lists the results.
-	const search = el('input', 'ot-search ot-searchinput');
+	const search = el('input', 'ot-search');
 	search.type = 'text';
-	search.placeholder = tr('search.placeholder');
 	search.spellcheck = false;
 	let searchTimer;
+
+	// True while the filter text limits the search box (setting searchScope). Not
+	// in Tags view: the filter is about tag names there.
+	const searchFiltered = () => !!state.filteredSearch && !tagMode() && !!query.trim();
+	function renderSearchHint() {
+		search.placeholder = tr(searchFiltered() ? 'search.placeholderFiltered' : 'search.placeholder');
+	}
 
 	function runSearch() {
 		clearTimeout(searchTimer);
@@ -334,6 +366,18 @@
 
 	function updateClear() {
 		clearBtn.style.display = search.value ? '' : 'none';
+		// Save search: filled when the box holds a search that is saved already.
+		saveBtn.style.display = state.searches && search.value.trim() ? '' : 'none';
+		const saved = savedAlready();
+		saveBtn.classList.toggle('ot-filled', !!saved);
+		saveBtn.title = saved ? tr('searches.showSaved', { title: searchTitle(saved) }) : tr('searches.save');
+	}
+
+	// The saved search with the text of the search box, whatever its Type.
+	function savedAlready() {
+		if (!state.searches || !search.value.trim()) return undefined;
+		const typed = Q.normalize(search.value, 'all');
+		return state.searches.find(s => s.query === typed.query && s.queryMode === typed.queryMode);
 	}
 
 	// Focuses the search box (Ctrl/Cmd+F).
@@ -443,9 +487,10 @@
 			expanded.add(FAV_ID);
 			state.favorites.forEach(f => { if (f.type === 'folder') expanded.add(favKey(f.id)); });
 		}
+		if (state.searches) expanded.add(SEARCHES_ID); // not the searches in it: each would run
 		if (archiveTree) {
 			expanded.add(ARCHIVE_ID);
-			archiveTree.nodes.forEach((node, id) => expanded.add(archKey(id)));
+			for (const id of archiveTree.nodes.keys()) expanded.add(archKey(id));
 		}
 		if (state.trash) {
 			expanded.add(TRASH_ID);
@@ -517,11 +562,18 @@
 		search.focus();
 	});
 	clearBtn.classList.add('ot-clear');
+	const saveBtn = iconButton('', ICON.bookmark, () => {
+		const saved = savedAlready();
+		if (saved) showSearch(saved.id); else newSearch(search.value);
+	});
+	saveBtn.classList.add('ot-savesearch');
 	searchRow.appendChild(searchIcon);
 	searchRow.appendChild(search);
+	searchRow.appendChild(saveBtn);
 	searchRow.appendChild(clearBtn);
 	searchBar.appendChild(searchRow);
 	updateClear();
+	renderSearchHint();
 
 	const filterWrap = el('div', 'ot-searchwrap');
 	filterWrap.appendChild(filter);
@@ -640,6 +692,22 @@
 			add(ICON.rename, tr('menu.rename'), '', () => send({ name: 'renameTag', id: item.id }));
 			addExternalLink(add, 'openTag', [item.id]);
 			add(ICON.trash, tr('menu.deleteTag'), 'ot-danger', () => send({ name: 'deleteTag', id: item.id }));
+			placeMenu(x, y);
+			return;
+		}
+		if (item.kind === 'searches') {
+			add(ICON.bookmark, tr('menu.newSearch'), '', () => newSearch(''));
+			placeMenu(x, y);
+			return;
+		}
+		if (item.kind === 'search') {
+			const saved = searchById(item.id);
+			add(ICON.editFolder, tr('menu.editSearch'), '', () => send({ name: 'editSearch', id: item.id }));
+			add(ICON.rename, tr('menu.rename'), '', () => startRename(item, row));
+			add(ICON.duplicate, tr('menu.copyQuery'), '', () => copy(saved && queryText(saved)));
+			add(ICON.syncing, tr('menu.refreshSearch'), '', () => refreshSearch(item.id));
+			ctx.appendChild(el('div', 'ot-ctxsep'));
+			add(ICON.trash, tr('menu.deleteTag'), 'ot-danger', () => send({ name: 'deleteSearch', id: item.id }));
 			placeMenu(x, y);
 			return;
 		}
@@ -788,10 +856,8 @@
 		for (const [format, label] of EXPORT_FORMATS[kind]) {
 			add(ICON.exportIt, tr(label), '', () => send({ name: kind === 'note' ? 'exportNotes' : 'exportFolders', ids, format }));
 		}
-		if (back) {
-			ctx.appendChild(el('div', 'ot-ctxsep'));
-			add(ICON.back2, tr('menu.back'), '', back);
-		}
+		ctx.appendChild(el('div', 'ot-ctxsep'));
+		add(ICON.back2, tr('menu.back'), '', back);
 		placeMenu(x, y);
 	}
 
@@ -1005,7 +1071,7 @@
 				summary.textContent = tr('tagsBox.tags', { n: rows.length + created.length }) + ' · ' + tr('tagsBox.ticked', { n: on }) + (some ? ' · ' + tr('tagsBox.some', { n: some }) : '');
 			};
 			const checkRow = (item, i) => {
-				const row = el('label', 'ot-tagcheck' + (i === active ? ' ot-active' : '') + (item.id ? '' : ' ot-newtag'));
+				const row = el('label', 'ot-tagcheck' + (i === active ? ' ot-active' : ''));
 				const box = document.createElement('input');
 				box.type = 'checkbox';
 				box.checked = item.state === 'all';
@@ -1149,6 +1215,7 @@
 			finished = true;
 			const title = input.value.trim();
 			editing = '';
+			if (item.kind === 'search') { finishSearchRename(item, save ? title : item.title); return; }
 			if (item.kind === 'tag') { finishTagRename(item, save && !(blur && title === item.typed) ? title : ''); return; }
 			if (save && title && title !== item.title) {
 				// Show the new name at once; the plugin confirms it right after.
@@ -1229,15 +1296,15 @@
 	function markDragged() {
 		if (!drag) return;
 		for (const it of drag.items) {
-			const sel = it.kind === 'folder' ? '.ot-folder' : '.ot-note, .ot-result';
+			const sel = it.kind === 'note' ? '.ot-note, .ot-result' : '.ot-folder';
 			list.querySelectorAll('[data-id="' + it.id + '"]').forEach(r => { if (r.matches(sel)) r.classList.add('ot-dragging'); });
 		}
 	}
 
 	function paintDropTarget(target) {
 		list.querySelectorAll('.ot-droptarget, .ot-dropbefore').forEach(r => r.classList.remove('ot-droptarget', 'ot-dropbefore'));
-		list.classList.toggle('ot-droproot', !!target && !target.fav && !target.id);
-		if (target && target.fav) {
+		list.classList.toggle('ot-droproot', !!target && !target.fav && !target.search && !target.id);
+		if (target && (target.fav || target.search)) {
 			// On a favorite: goes before it. On the Favorites header: at the end.
 			target.row.classList.add(target.beforeId ? 'ot-dropbefore' : 'ot-droptarget');
 		} else if (target && target.id) {
@@ -1270,6 +1337,12 @@
 		if (t.closest('.ot-header')) return { id: '' };
 		if (!list.contains(t) || results) return null;
 		const row = t.closest('.ot-row');
+		// A saved search only changes its place among the others; nothing goes into one.
+		if (drag && drag.search) {
+			if (row && row.dataset.kind === 'searches') return { search: true, beforeId: null, row };
+			return row && row.dataset.kind === 'search' ? { search: true, beforeId: row.dataset.id, row } : null;
+		}
+		if (row && (row.dataset.kind === 'searches' || row.dataset.kind === 'search' || row.dataset.tag)) return null;
 		// Favorites: the header adds at the end, a favorite row places before it.
 		if (row && row.dataset.kind === 'favorites') return { fav: true, beforeId: null, row };
 		if (row && row.dataset.favroot) return { fav: true, beforeId: row.dataset.id, row };
@@ -1306,6 +1379,13 @@
 		if (!row || editing || !row.draggable) { e.preventDefault(); return; } // trashed, archived and path rows stay
 		closeContextMenu();
 		const picked = dragItemsFor(row);
+		if (picked[0].kind === 'search') {
+			drag = { items: picked, search: true };
+			e.dataTransfer.setData(DRAG_TYPE, JSON.stringify([{ kind: 'search', id: picked[0].id }]));
+			row.addEventListener('dragend', endDrag, { once: true });
+			requestAnimationFrame(markDragged);
+			return;
+		}
 		// Favorite rows only reorder (or become links in the editor); their
 		// targets never move from here.
 		const fav = !!picked[0].favRoot;
@@ -1338,7 +1418,7 @@
 		}
 		paintDropTarget(ok ? target : null);
 		const row = ok && target.row;
-		scheduleExpand(row && !target.trash && !target.fav && !target.archive && !query.trim() && !expanded.has(target.id) ? target.id : '');
+		scheduleExpand(row && !target.trash && !target.fav && !target.search && !target.archive && !query.trim() && !expanded.has(target.id) ? target.id : '');
 		// Scroll when the pointer is near the top or bottom of the tree.
 		const r = list.getBoundingClientRect();
 		if (e.clientX >= r.left && e.clientX <= r.right) {
@@ -1350,6 +1430,8 @@
 	// Whether the current drag can be dropped on `target` (from dropTargetFor).
 	function canDropOn(target) {
 		if (!target || !drag) return false;
+		if (target.search) return target.beforeId !== drag.items[0].id;
+		if (drag.search) return false;
 		// Favorites take favorites (reorder) and items not there yet (add).
 		if (target.fav) return drag.fav || drag.items.some(it => !favSet.has(it.id));
 		if (drag.fav) return false; // a favorite never moves or deletes its target
@@ -1374,6 +1456,7 @@
 		const fav = drag.fav;
 		endDrag();
 		if (!ok) return;
+		if (target.search) { send({ name: 'moveSearch', id: items[0].id, beforeId: target.beforeId }); return; }
 		if (target.fav) {
 			if (fav) send({ name: 'favMove', ids: items.map(it => it.id), beforeId: target.beforeId });
 			else send({ name: 'favAdd', items: items.map(it => ({ kind: it.kind, id: it.id })), beforeId: target.beforeId });
@@ -1417,7 +1500,8 @@
 	}
 
 	// `fav`: { root } for a row in the Favorites section (root: the favorite itself).
-	// `tag`: in Tags view, the tag (or result group) the row sits under.
+	// `tag`: what the row sits under: in Tags view a tag (or result group), in
+	// the tree a saved search ('search:<id>').
 	// `arch`: a row in the Archive.
 	function noteRow(note, inTrash, inRecent, fav, tag, arch) {
 		const row = el('div', 'ot-row ot-note' + (note.id === state.selected ? ' ot-selected' : ''));
@@ -1465,7 +1549,7 @@
 	function useDefaultIcon(box) {
 		box.textContent = '';
 		box.classList.add('ot-defaulticon');
-		box.innerHTML = DEFAULT_ICON;
+		box.appendChild(svgNode(DEFAULT_ICON));
 	}
 
 	function buildFolderIcon(raw) {
@@ -1532,7 +1616,7 @@
 		const row = el('div', 'ot-row ot-folder' + (isOpen ? ' ot-open' : '') + (path ? ' ot-path' : id === selectedFolder ? ' ot-selected' : ''));
 		row.dataset.id = id;
 		row.appendChild(el('span', 'ot-chevron', ICON.chevron));
-		if (iconsOn) row.appendChild(inTrash ? folderIconBox(DEFAULT_ICON) : folderIcon(node.folder));
+		if (iconsOn) row.appendChild(inTrash ? el('span', 'ot-foldericon ot-defaulticon', DEFAULT_ICON) : folderIcon(node.folder));
 		const text = el('span', 'ot-label');
 		if (isEncrypted(node.folder)) fillEncrypted(text); else fillLabel(text, titleOf(node.folder));
 		if (!inTrash) addShareIcons(text, id);
@@ -1555,12 +1639,6 @@
 			item.appendChild(children);
 		}
 		return item;
-	}
-
-	function folderIconBox(svg) {
-		const box = el('span', 'ot-foldericon ot-defaulticon');
-		box.innerHTML = svg;
-		return box;
 	}
 
 	// The Trash node: always last, always with its trash icon (as in Joplin's
@@ -1661,6 +1739,160 @@
 		return item;
 	}
 
+	// ---- saved searches ----------------------------------------------------
+	// The Searches node: below Recent, left out while filtering and in Tags
+	// view. Empty, it says how to save a search. A saved search looks like a
+	// notebook row, named by its alias or its query.
+	function searchesItem() {
+		const isOpen = expanded.has(SEARCHES_ID);
+		const item = el('div', 'ot-item ot-searchesitem');
+		const row = el('div', 'ot-row ot-folder ot-searches' + (isOpen ? ' ot-open' : '') + (selectedFolder === SEARCHES_ID ? ' ot-selected' : ''));
+		row.dataset.id = SEARCHES_ID;
+		row.appendChild(el('span', 'ot-chevron', ICON.chevron));
+		row.appendChild(el('span', 'ot-foldericon ot-searchesicon', ICON.search));
+		row.appendChild(el('span', 'ot-label', tr('tree.searches')));
+		markRow(row, { kind: 'searches', id: SEARCHES_ID });
+		item.appendChild(row);
+		if (isOpen) {
+			const children = el('div', 'ot-children');
+			state.searches.forEach(s => children.appendChild(savedSearchItem(s)));
+			if (!state.searches.length) children.appendChild(el('div', 'ot-empty ot-searchhint', tr('searches.empty')));
+			item.appendChild(children);
+		}
+		return item;
+	}
+
+	function savedSearchItem(s) {
+		const isOpen = expanded.has(searchKey(s.id));
+		const item = el('div', 'ot-item');
+		const row = el('div', 'ot-row ot-folder' + (isOpen ? ' ot-open' : '') + (selectedFolder === s.id ? ' ot-selected' : ''));
+		row.dataset.id = s.id;
+		row.appendChild(el('span', 'ot-chevron', ICON.chevron));
+		row.appendChild(el('span', 'ot-foldericon ot-searchesicon', ICON.bookmark));
+		const label = el('span', 'ot-label');
+		label.textContent = searchTitle(s);
+		row.appendChild(label);
+		row.title = queryText(s);
+		const run = searchRuns.get(s.id);
+		const found = run && run.done && run.key === runKey(s) ? run : null; // null: not run yet, or changed since
+		if (found && !found.error) row.appendChild(el('span', 'ot-count', searchNotes(s, found).length + (found.capped ? '+' : '')));
+		markRow(row, { kind: 'search', id: s.id });
+		item.appendChild(row);
+		if (isOpen) {
+			const children = el('div', 'ot-children');
+			if (!found) children.appendChild(el('div', 'ot-empty', tr('searches.running')));
+			else if (found.error) {
+				const box = el('div', 'ot-empty ot-searcherror');
+				box.textContent = tr(found.error.key, found.error.vars);
+				children.appendChild(box);
+			} else {
+				const notes = searchNotes(s, found);
+				notes.forEach(n => children.appendChild(noteRow(n, false, false, undefined, searchKey(s.id))));
+				if (!notes.length) children.appendChild(el('div', 'ot-empty', tr('search.none')));
+			}
+			item.appendChild(children);
+		}
+		return item;
+	}
+
+	// A search as it can be typed in the search box.
+	const queryText = s => (s.queryMode === 'any' ? 'any:1 ' : '') + s.query;
+	// What decides the ids Joplin finds. (Type is applied here, see searchNotes.)
+	const runKey = s => s.queryMode + ' ' + s.query;
+
+	// The notes a search lists: the ones Joplin found that are live and match
+	// what is not left to Joplin (Q.plan), in the sort menu's order. Completed
+	// to-dos are always listed, or `iscompleted:1` would be empty while they are
+	// hidden. Worked out once per rebuild: a to-do just ticked leaves at once.
+	function searchNotes(s, run) {
+		if (run.notes && run.type === s.type) return run.notes;
+		const plan = Q.plan(s.query, s.queryMode, s.type);
+		run.type = s.type;
+		run.notes = plan.error ? [] : T.sortNotes(Q.matches(run.ids.map(id => noteById.get(id)).filter(Boolean), plan, state.folders), treeSort());
+		return run.notes;
+	}
+
+	const searchesShown = () => !!state.searches && !results && !tagMode() && !query.trim() && expanded.has(SEARCHES_ID);
+
+	// Runs the open searches that have no current result. Called after every
+	// render, so opening one (setOpen marks it), a changed query and a
+	// `searchesDue` message only have to make its result out of date.
+	function runSearches() {
+		if (!searchesShown()) return;
+		for (const s of state.searches) {
+			if (!expanded.has(searchKey(s.id))) continue;
+			const key = runKey(s);
+			let run = searchRuns.get(s.id);
+			if (run && (run.running || (run.done && !run.stale && run.key === key))) continue;
+			if (!run) { run = {}; searchRuns.set(s.id, run); }
+			run.running = true;
+			run.stale = false;
+			const finish = found => {
+				run.running = false;
+				const before = JSON.stringify([run.key, run.ids, run.capped, run.error]);
+				Object.assign(run, { done: true, key, ids: found.ids, capped: found.capped, error: found.error, notes: null });
+				if (before !== JSON.stringify([run.key, run.ids, run.capped, run.error])) render(); else runSearches();
+			};
+			send({ name: 'runSearch', id: s.id })
+				.then(found => { if (found) finish(found); else { run.running = false; searchRuns.delete(s.id); } }) // deleted meanwhile
+				.catch(() => finish({ ids: [], capped: false, error: { key: 'searches.failed', vars: { error: '' } } }));
+		}
+	}
+
+	// Makes one search, or all of them, run again (now if open, else when opened).
+	function staleSearches(id) {
+		searchRuns.forEach((run, key) => { if (!id || key === id) run.stale = true; });
+	}
+	function refreshSearch(id) {
+		staleSearches(id);
+		if (expanded.has(searchKey(id))) runSearches(); else setOpen(searchKey(id), true);
+	}
+
+	// Save search, and New search on the Searches node: the dialog is the plugin's.
+	function newSearch(text) {
+		send({ name: 'editSearch', query: text }).then(id => { if (id) showSearch(id); }).catch(() => {});
+	}
+
+	// Shows a saved search: empties the search box and the filter, goes back to
+	// the notebooks, opens the node and highlights the row (left closed).
+	function showSearch(id) {
+		clearTimeout(searchTimer);
+		searchSeq++;
+		search.value = '';
+		results = null;
+		if (tagMode()) setView('notebooks');
+		clearTimeout(filterTimer);
+		filter.value = '';
+		query = '';
+		multi.clear();
+		anchor = null;
+		selectedFolder = id;
+		cursor = { kind: 'search', id };
+		pendingSearchReveal = id;
+		updateClear();
+		setOpen(SEARCHES_ID, true);
+		revealSearch();
+	}
+
+	function revealSearch() {
+		const row = pendingSearchReveal && rowFor({ kind: 'search', id: pendingSearchReveal });
+		if (!row) return; // its push has not come yet
+		pendingSearchReveal = '';
+		selectedFolder = row.dataset.id;
+		paintSelection();
+		scrollRowIntoView(row);
+	}
+
+	// Rename in the tree changes the alias only; an empty one shows the query.
+	function finishSearchRename(item, alias) {
+		const s = searchById(item.id);
+		if (s && alias !== searchTitle(s)) {
+			s.alias = alias === s.query ? '' : alias; // shown at once; the plugin confirms it
+			send({ name: 'renameSearch', id: item.id, alias });
+		}
+		render();
+	}
+
 	// ---- Tags view rendering ----------------------------------------------
 	// A tag row looks like a notebook row: chevron, tag icon, title, count. A
 	// tag with no note shown is faded, with no chevron and no count. Its notes
@@ -1696,7 +1928,7 @@
 		const strip = el('div', 'ot-tagchips');
 		for (const t of c.tags) {
 			const chip = el('span', 'ot-chip');
-			chip.appendChild(el('span', 'ot-chiplabel'));
+			chip.appendChild(el('span'));
 			chip.firstChild.textContent = titleOf(t);
 			const x = el('button', 'ot-chipx', ICON.close);
 			x.title = tr('tags.unpick');
@@ -1711,7 +1943,7 @@
 		strip.appendChild(el('span', 'ot-chipcount', tr('count.notes', { n: c.count })));
 		box.appendChild(strip);
 		for (const g of c.groups) {
-			const group = el('div', 'ot-item ot-taggroup');
+			const group = el('div', 'ot-item');
 			const head = el('div', 'ot-grouphead');
 			head.textContent = i18n.and(g.tags.map(titleOf));
 			group.appendChild(head);
@@ -1776,12 +2008,13 @@
 		shownStrings = key;
 		useStrings(data);
 		labelled.forEach(([b, k]) => { b.title = tr(k); });
-		search.placeholder = tr('search.placeholder');
+		renderSearchHint();
 		menu.style.display = 'none';
 		closeContextMenu();
 		renderToolbar();
 		renderSortTitle();
 		renderSync(state.sync);
+		updateClear();
 		render();
 	}
 
@@ -1879,9 +2112,12 @@
 		return archived.has(folderId) ? tr('search.archived', { path }) : path;
 	}
 
-	// Flat list of search results in Joplin's relevance order, each with its notebook.
+	// Flat list of search results in Joplin's relevance order, each with its
+	// notebook. The filter is applied here, so a new filter text needs no new search.
 	function renderResults() {
-		const hits = results.map(id => noteById.get(id)).filter(Boolean);
+		const found = results.map(id => noteById.get(id)).filter(Boolean);
+		// Only what the filtered tree shows: completed to-dos follow their option too.
+		const hits = searchFiltered() ? T.filterNotes(T.visibleNotes(found, state.todos.showCompleted), state.folders, query) : found;
 		const wrap = el('div', 'ot-tree');
 		const count = el('div', 'ot-resultcount');
 		count.textContent = tr('search.count', { n: hits.length });
@@ -2019,7 +2255,7 @@
 	// can be ticked in a row. Unlike there, that note is not opened.
 	function tickWithKey(row, it) {
 		if (multi.size) { tickTodos(Array.from(multi.values())); return; }
-		const stays = results || (state.todos.showCompleted && (it.recent || !state.todos.onTop));
+		const stays = results ? !searchFiltered() || state.todos.showCompleted : (inSearch(it) ? !state.todos.onTop : state.todos.showCompleted && (it.recent || !state.todos.onTop));
 		const isNote = r => !!r && r.dataset.kind === 'note';
 		const next = isNote(row.nextElementSibling) ? row.nextElementSibling : row.previousElementSibling;
 		if (tickTodos([it]) && !stays && isNote(next)) {
@@ -2035,8 +2271,9 @@
 	// above runs first and stops modified clicks (multiselection) before these.
 	const sectionEmpty = kind => (kind === 'trash' ? !trashTree || (!trashTree.roots.length && !trashTree.rootNotes.length)
 		: kind === 'recent' ? !recentList.length
-			: kind === 'archive' ? !archiveTree || !archiveTree.roots.length : !favList.length);
-	const headerId = { trash: TRASH_ID, recent: RECENT_ID, favorites: FAV_ID, archive: ARCHIVE_ID };
+			: kind === 'searches' ? false // empty, it shows how to save one
+				: kind === 'archive' ? !archiveTree || !archiveTree.roots.length : !favList.length);
+	const headerId = { trash: TRASH_ID, recent: RECENT_ID, favorites: FAV_ID, archive: ARCHIVE_ID, searches: SEARCHES_ID };
 
 	// The arrow: collapses and expands (not while filtering: all open then).
 	function chevronClick(it) {
@@ -2072,6 +2309,11 @@
 			if (!expanded.has(id) && !sectionEmpty(it.kind) && !searchingTree()) setOpen(id, true); else paintSelection();
 			return;
 		}
+		if (it.kind === 'search') { // as a notebook, but there is nothing to open in Joplin
+			selectedFolder = it.id;
+			if (!expanded.has(searchKey(it.id))) setOpen(searchKey(it.id), true); else paintSelection();
+			return;
+		}
 		// In the Archive, and on a path row: expands or collapses it, nothing else.
 		if (it.archive || it.path) {
 			if (!it.path) selectedFolder = it.id;
@@ -2102,11 +2344,11 @@
 		e.stopPropagation();
 		const it = rowItem(row);
 		if (it.kind === 'recent' || it.kind === 'favorites' || it.kind === 'archive') { closeContextMenu(); return; }
-		if (!selectable(it) && it.kind !== 'trash') { clearMulti(); closeContextMenu(); return; } // archived notes, path rows
+		if (!selectable(it) && !['trash', 'search', 'searches'].includes(it.kind)) { clearMulti(); closeContextMenu(); return; } // archived notes, path rows
 		if (multi.size > 1 && multi.has(keyOf(it))) { showMultiMenu(e.clientX, e.clientY); return; }
 		clearMulti(); // right-click outside the selection acts on that item alone
 		const data = itemData(it);
-		it.title = it.kind === 'trash' ? tr('tree.trash') : data ? data.title : '';
+		it.title = it.kind === 'trash' ? tr('tree.trash') : it.kind === 'search' && data ? searchTitle(data) : data ? data.title : '';
 		showContextMenu(e.clientX, e.clientY, it, row);
 	});
 
@@ -2160,6 +2402,7 @@
 	function render() {
 		if (editing) return; // the rename's finish() redraws
 		renderNewButtons();
+		renderSearchHint();
 		iconsOn = computeIconsOn();
 		const scrollTop = list.scrollTop;
 		const scrollLeft = list.scrollLeft;
@@ -2190,6 +2433,7 @@
 		// the filtered tree already shows every match in its notebook.
 		if (state.favorites && !searching) wrap.appendChild(favoritesItem());
 		if (state.recent && !searching) wrap.appendChild(recentItem());
+		if (state.searches && !searching) wrap.appendChild(searchesItem());
 		view.roots.forEach(r => wrap.appendChild(folderItem(r, searching)));
 		view.rootNotes.forEach(n => wrap.appendChild(noteRow(n)));
 		const archiveView = archiveTree && T.filterTree(archiveTree, query);
@@ -2205,6 +2449,7 @@
 		list.scrollLeft = scrollLeft;
 		if (multi.size) paintSelection(); else paintCursor();
 		markDragged();
+		runSearches();
 	}
 
 	// Scrolls only vertically. Scrolling sideways to a long row would push the
@@ -2232,6 +2477,11 @@
 		shownNotes = T.visibleNotes(state.notes, state.todos.showCompleted);
 		// Completed to-dos count for "Recently active" even when hidden.
 		fullTree = T.buildTree(state.folders, shownNotes, treeSort(), state.notes);
+		// Kept in the tree's order: sorting takes most of a rebuild, and notes that
+		// are in order already take far less, in the trees below and next time.
+		const hiddenNotes = state.todos.showCompleted ? [] : state.notes.filter(n => n.is_todo && n.todo_completed);
+		shownNotes = T.notesInOrder(fullTree);
+		state.notes = shownNotes.concat(hiddenNotes);
 		counts = null; fullCounts = null; archiveCounts = null;
 		const ready = !!(state.archive && state.archive.ready);
 		archived = ready ? T.archivedIds(state.folders, state.archive.values) : new Set();
@@ -2246,23 +2496,21 @@
 		// The Trash keeps its notebooks in title order.
 		trashTree = state.trash ? T.buildTree(state.trash.folders, state.trash.notes, Object.assign(treeSort(), { folders: 'name-asc' })) : null; trashCounts = null;
 		recentList = T.recentNotes(shownNotes, state.recent || 0);
-		// Favorites whose target exists now. A target in the Trash, gone, or not
-		// synchronised yet is not shown; its record stays in the map.
+		searchRuns.forEach((run, id) => { run.notes = null; if (!searchById(id)) searchRuns.delete(id); });
 		// Tags view: only notes the tree shows (live, known, to-do option applied).
 		tagById = new Map((state.tags || []).map(t => [t.id, t]));
 		tagEntries = state.tags ? T.tagList(state.tags, new Map(shownNotes.map(n => [n.id, n])), treeSort(), showEmptyTags()) : [];
 		tagEntryById = new Map(tagEntries.map(e => [e.tag.id, e]));
+		// Favorites whose target exists now. A target in the Trash, gone, or not
+		// synchronised yet is not shown; its record stays in the map.
 		favSet = new Set((state.favorites || []).map(f => f.id));
 		favList = (state.favorites || []).map(f => {
-			if (f.type === 'folder') { const node = fullTree.nodes.get(f.id); return node ? { fav: f, data: node.folder, node } : null; }
+			if (f.type === 'folder') { const node = fullTree.nodes.get(f.id); return node ? { data: node.folder, node } : null; }
 			const data = noteById.get(f.id);
-			return data ? { fav: f, data, node: null } : null;
+			return data ? { data, node: null } : null;
 		}).filter(Boolean);
 	}
 
-	// `initial`: the first load. Later pushes don't touch `expanded`: the panel
-	// owns it once loaded, and a push built just before the plugin heard of a
-	// change here (setExpanded) would close a notebook that was just opened.
 	// A list from the plugin: whole (an array) or { upsert, remove } since the
 	// last push (see "tree pushes" in index.ts). Unchanged: the same array.
 	function mergeList(old, d) {
@@ -2275,7 +2523,13 @@
 	}
 	let drawnKey = ''; // what the last rebuild drew, besides the lists
 
+	let resets; // the plugin's count of resets (setting resetPlugin)
+	// `initial`: the first load. Later pushes don't touch `expanded`: the panel
+	// owns it once loaded, and a push built just before the plugin heard of a
+	// change here (setExpanded) would close a notebook that was just opened.
 	function setState(data, revealSelected, initial) {
+		// After a reset the panel starts over from the plugin's state, like a first load.
+		if (data.resets !== resets) { resets = data.resets; initial = true; held.clear(); }
 		applyHeld(data);
 		const prev = state;
 		const folders = mergeList(prev.folders, data.folders);
@@ -2298,7 +2552,7 @@
 		// turned back on. Turned off: Notebooks view (the saved choice is kept).
 		const enabled = !!state.tagsView.enabled;
 		if (initial || (enabled && !tagsEnabledBefore)) {
-			if (state.tagsView.view === 'tags' && viewMode !== 'tags') setView('tags', true);
+			setView(state.tagsView.view === 'tags' ? 'tags' : 'notebooks', true); // does nothing when it is shown already
 		}
 		if (!enabled && viewMode === 'tags') setView('notebooks', true);
 		tagsEnabledBefore = enabled;
@@ -2313,6 +2567,7 @@
 		renderNav();
 		renderSortTitle();
 		renderSync(data.sync);
+		updateClear(); // the Save search button
 		if (initial) expanded = new Set(data.expanded || []);
 		const sent = data.icons || {};
 		Object.keys(sent).forEach(id => icons.set(id, sent[id]));
@@ -2321,11 +2576,13 @@
 		if (!state.todos) state.todos = { showCompleted: true, onTop: true };
 		// Nothing the tree draws changed (only the selection, the navigation or
 		// the synchronisation state): repaint, don't rebuild every row.
-		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, state.archive, state.sharing, showFilter, showIcons, showCounts, state.tagsView]);
+		const key = JSON.stringify([state.sort, state.todos, state.recent, state.favorites, state.searches, state.archive, state.sharing, state.filteredSearch, showFilter, showIcons, showCounts, state.tagsView]);
 		const same = !initial && !revealSelected && !listsChanged && !Object.keys(sent).length && key === drawnKey;
 		drawnKey = key;
+		// A highlighted saved search stays so until another note or row is picked.
+		const follow = () => { if (!searchById(selectedFolder)) followNoteFolder(state.selected); };
 		if (same) {
-			followNoteFolder(state.selected);
+			follow();
 			paintSelection();
 			return;
 		}
@@ -2333,9 +2590,9 @@
 		pruneMulti();
 		tagPick = tagPick.filter(id => tagEntryById.has(id));
 		if (selectedTag && !tagById.has(selectedTag)) selectedTag = '';
-		followNoteFolder(state.selected); // also picks up a note moved to another notebook
+		follow(); // also picks up a note moved to another notebook
 		const inTrash = id => !!trashTree && (id === TRASH_ID || trashTree.nodes.has(id));
-		const isRecent = id => (id === RECENT_ID && !!state.recent) || (id === FAV_ID && !!state.favorites) || (id === ARCHIVE_ID && !!archiveTree);
+		const isRecent = id => (id === RECENT_ID && !!state.recent) || (id === FAV_ID && !!state.favorites) || (!!state.searches && (id === SEARCHES_ID || !!searchById(id))) || (id === ARCHIVE_ID && !!archiveTree);
 		if (selectedFolder && !fullTree.nodes.has(selectedFolder) && !inTrash(selectedFolder) && !isRecent(selectedFolder)) selectedFolder = '';
 		if (pendingReveal && (noteById.has(pendingReveal) || trashNote(pendingReveal))) {
 			revealSelected = true; // the note we could not show earlier has arrived
@@ -2346,6 +2603,7 @@
 		if (revealSelected && state.selected && !tagMode()) revealNote(state.selected, true);
 		else render();
 		revealTag();
+		revealSearch();
 	}
 
 	// Expands the folders above a note so it is visible, then scrolls to it.
@@ -2390,18 +2648,19 @@
 		return it;
 	}
 	// The part of a row selector that picks an item's section: Recent, a
-	// favorite, inside a favorite notebook, the Archive, or the tree itself.
+	// favorite, inside a favorite notebook, a tag or saved search, the Archive, or
+	// the tree itself.
 	function sectionSel(it) {
 		if (it.tag) return '[data-tag="' + it.tag + '"]';
 		if (it.recent) return '[data-recent]';
 		if (it.favRoot) return '[data-favroot]';
 		if (it.fav) return '[data-fav]:not([data-favroot])';
 		if (it.archive) return '[data-archive]';
-		return ':not([data-recent]):not([data-fav]):not([data-archive])';
+		return ':not([data-recent]):not([data-fav]):not([data-archive]):not([data-tag])';
 	}
 	// A note's row in the section `where` ({ recent, fav, favRoot }; {} = the tree).
 	const noteRowSelector = (id, where) => '.ot-note[data-id="' + id + '"]' + sectionSel(where);
-	const isSectionHeader = it => it.kind === 'trash' || it.kind === 'recent' || it.kind === 'favorites' || it.kind === 'archive';
+	const isSectionHeader = it => it.kind === 'trash' || it.kind === 'recent' || it.kind === 'favorites' || it.kind === 'archive' || it.kind === 'searches';
 	const searchingTree = () => !results && !tagMode() && !!query.trim(); // filtered: every notebook shown open
 
 	// The row of an item: for a note, the one in Recent if the item came from
@@ -2431,6 +2690,7 @@
 
 	function itemData(it) {
 		if (it.kind === 'tag') return tagById.get(it.id);
+		if (it.kind === 'search') return searchById(it.id);
 		if (it.kind === 'note') return (it.trash ? trashNoteById : noteById).get(it.id);
 		if (it.kind !== 'folder') return null;
 		if (it.trash) return trashFolderById.get(it.id);
@@ -2473,7 +2733,7 @@
 		paintSelection();
 		scrollRowIntoView(row);
 		clearTimeout(keyOpenTimer);
-		if (it.kind !== 'note' && (it.trash || it.archive || it.path || isSectionHeader(it))) return; // nothing to open in Joplin
+		if (it.kind !== 'note' && (it.trash || it.archive || it.path || it.kind === 'search' || isSectionHeader(it))) return; // nothing to open in Joplin
 		keyOpenTimer = setTimeout(() => {
 			if (it.kind === 'folder') quietUntil = Date.now() + 1500;
 			send({ name: it.kind === 'note' ? 'openNote' : 'openFolder', id: it.id });
@@ -2485,11 +2745,14 @@
 	const emptyTag = it => it.kind === 'tag' && !(tagEntryById.get(it.id) || { notes: [] }).notes.length;
 
 	// The key of a row's open state: a favorite notebook has its own.
-	const openKeyOf = it => (it.kind === 'tag' ? tagKey(it.id) : it.favRoot && it.kind === 'folder' ? favKey(it.id)
+	const openKeyOf = it => (it.kind === 'tag' ? tagKey(it.id) : it.kind === 'search' ? searchKey(it.id) : it.favRoot && it.kind === 'folder' ? favKey(it.id)
 		: it.archive && it.kind === 'folder' ? archKey(it.id) : it.id);
 
 	function setOpen(id, open) {
 		if (open) expanded.add(id); else expanded.delete(id);
+		// Opening a search runs it again: changed tags are not noticed otherwise.
+		if (open && id === SEARCHES_ID) staleSearches();
+		else if (open && id.startsWith('search:')) staleSearches(id.slice(7));
 		persistExpanded();
 		render();
 	}
@@ -2577,6 +2840,7 @@
 			break;
 		case 'F2': {
 			if (it && it.kind === 'tag') { send({ name: 'renameTag', id: it.id }); break; } // Joplin's own prompt
+			if (it && it.kind === 'search') { const s = searchById(it.id); if (s) startRename({ kind: 'search', id: it.id, title: searchTitle(s) }, cur); break; }
 			const data = it && !it.trash && !it.archive && !it.path && multi.size <= 1 && itemData(it);
 			if (data && !isEncrypted(data) && !isReadOnly(it)) startRename({ kind: it.kind, id: it.id, title: data.title }, cur);
 			break;
@@ -2586,7 +2850,8 @@
 			if (e.key === 'Backspace' && !e.metaKey) { handled = false; break; } // Cmd+Backspace on macOS
 			if (it && it.kind === 'trash' && !multi.size) { send({ name: 'emptyTrash' }); break; } // Joplin asks first
 			if (it && it.kind === 'tag' && !multi.size) { send({ name: 'deleteTag', id: it.id }); break; } // the plugin asks first
-			if (it && (it.kind === 'recent' || it.kind === 'favorites') && !multi.size) break;
+			if (it && it.kind === 'search' && !multi.size) { send({ name: 'deleteSearch', id: it.id }); break; } // the plugin asks first
+			if (it && (it.kind === 'recent' || it.kind === 'favorites' || it.kind === 'searches') && !multi.size) break;
 			if ((it && (it.kind === 'archive' || it.archive || it.path) && !multi.size) || (multi.size && Array.from(multi.values())[0].archive)) break; // frozen: Recover first
 			const items = multi.size ? Array.from(multi.values()) : (it ? [it] : []);
 			if (!items.length) break;
@@ -2635,6 +2900,9 @@
 			relabel(msg.strings);
 		} else if (msg.name === 'focusSearch') {
 			openSearch();
+		} else if (msg.name === 'searchesDue') {
+			staleSearches(); // notes changed: see index.ts, "saved searches"
+			runSearches();
 		} else if (msg.name === 'showCounts') {
 			showCounts = !!msg.value;
 			render();
@@ -2677,10 +2945,10 @@
 				if (here) scrollRowIntoView(rowFor(cursor));
 				return;
 			}
-			// Opened from Recent or Favorites (a click or the arrows there): highlight
+			// Opened from Recent, Favorites or a saved search (a click or the arrows there): highlight
 			// it and stay there. Like Joplin's "All notes", the tree is not expanded to it,
 			// or every collapsed notebook the arrows pass in Recent would open.
-			if (msg.id && cursor && (cursor.recent || cursor.fav) && cursor.kind === 'note' && cursor.id === msg.id) {
+			if (msg.id && cursor && (cursor.recent || cursor.fav || inSearch(cursor)) && cursor.kind === 'note' && cursor.id === msg.id) {
 				state.selected = msg.id;
 				followNoteFolder(msg.id);
 				paintSelection();
@@ -2699,7 +2967,7 @@
 			pendingReveal = msg.id && tree && !noteById.has(msg.id) && !trashNote(msg.id) ? msg.id : '';
 			if (msg.id && tree) revealNote(msg.id, false); else paintSelection();
 			// Notebook rows can carry ot-selected too and come first: target the note.
-			scrollRowIntoView(list.querySelector('.ot-note.ot-selected:not([data-recent]):not([data-fav]), .ot-result.ot-selected'));
+			scrollRowIntoView(list.querySelector('.ot-note.ot-selected:not([data-recent]):not([data-fav]):not([data-tag]), .ot-result.ot-selected'));
 		}
 	});
 
@@ -2707,7 +2975,7 @@
 	// Pushes carry only what changed and build on the previous one (base ->
 	// version; see index.ts). They are applied in order; one that arrives
 	// early waits, and a missing one makes the panel ask for the whole tree
-	// again (getTree with `cached`: nothing is reloaded in the plugin).
+	// again (getTree).
 	let treeVersion = -1;
 	let loaded = false;
 	let catchingUp = false;
@@ -2742,7 +3010,7 @@
 	function catchUp() {
 		if (catchingUp) return;
 		catchingUp = true;
-		send({ name: 'getTree', cached: true }).then(data => {
+		send({ name: 'getTree' }).then(data => {
 			catchingUp = false;
 			if (data && Array.isArray(data.folders)) takeWhole(data, false); else drainTrees();
 		}).catch(() => { catchingUp = false; setTimeout(drainTrees, 2000); });

@@ -1,0 +1,72 @@
+/* The dialog for a saved search. Colors come from Joplin's theme. */
+/* Joplin's own box around the page. Joplin makes the dialog as wide as this one;
+   without a width it keeps the narrow one a dialog starts with. */
+#joplin-plugin-content { width: 560px; }
+#search-dialog {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 4px 2px;
+	color: var(--joplin-color, #32373f);
+	font-family: var(--joplin-font-family, sans-serif);
+	font-size: var(--joplin-font-size, 13px);
+}
+#search-dialog * { box-sizing: border-box; }
+.sd-title { font-size: 1.2em; font-weight: 600; margin-bottom: 10px; }
+.sd-field { display: block; margin-bottom: 10px; }
+.sd-label { display: block; margin-bottom: 3px; color: var(--joplin-color-faded, #627184); font-size: 0.92em; }
+.sd-input {
+	width: 100%;
+	padding: 5px 7px;
+	border: 1px solid var(--joplin-divider-color, #ddd);
+	border-radius: 3px;
+	background: var(--joplin-background-color, #fff);
+	color: inherit;
+	font: inherit;
+}
+.sd-input:focus { outline: 1px solid var(--joplin-color4, #2d6bdc); outline-offset: -1px; }
+.sd-input option { background: var(--joplin-background-color, #fff); color: var(--joplin-color, #32373f); }
+textarea.sd-input { height: 4em; resize: none; font-family: monospace; }
+.sd-tabs { display: flex; margin: 14px 0 10px; border-bottom: 1px solid var(--joplin-divider-color, #ddd); }
+.sd-tab {
+	padding: 5px 14px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: transparent;
+	color: var(--joplin-color-faded, #627184);
+	font: inherit;
+	cursor: pointer;
+}
+.sd-tab.sd-on { border-bottom-color: var(--joplin-color4, #2d6bdc); color: inherit; font-weight: 600; }
+.sd-row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.sd-row .sd-filter { flex: 0 0 140px; width: 140px; }
+.sd-row input[type=text] { flex: 1; min-width: 0; }
+.sd-not, .sd-mode { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+.sd-not input, .sd-mode input { margin: 0; }
+.sd-remove, .sd-add { border: 0; background: transparent; color: var(--joplin-color-faded, #627184); font: inherit; cursor: pointer; }
+.sd-remove { padding: 2px 6px; font-size: 1.2em; line-height: 1; }
+.sd-remove:hover, .sd-add:hover { color: inherit; }
+.sd-add { margin: 2px 0 10px; padding: 2px 0; }
+.sd-modes { display: flex; gap: 16px; margin-bottom: 12px; }
+.sd-preview {
+	padding: 7px 9px;
+	border: 1px dashed var(--joplin-divider-color, #ddd);
+	border-radius: 3px;
+	font-size: 0.92em;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.sd-preview code { font-family: monospace; }
+.sd-line { color: var(--joplin-color-faded, #627184); }
+.sd-error { min-height: 1.5em; margin-top: 6px; color: var(--joplin-color-error, #b00020); }
+.sd-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.sd-button {
+	min-width: 90px;
+	padding: 6px 20px;
+	border: 1px solid var(--joplin-color4, #2d6bdc);
+	border-radius: 3px;
+	background: var(--joplin-background-color4, #fff);
+	color: var(--joplin-color4, #2d6bdc);
+	font: inherit;
+	cursor: pointer;
+}
+.sd-button:disabled { opacity: 0.45; cursor: default; }

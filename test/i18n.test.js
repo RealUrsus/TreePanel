@@ -40,7 +40,7 @@ for (const [lang, strings] of Object.entries(languages)) {
 }
 
 // Every key used in the code exists, and every key is used.
-const code = ['index.ts', 'panel/panel.js', 'panel/i18n.js'].map(f => fs.readFileSync(path.join(__dirname, '../src', f), 'utf8')).join('\n');
+const code = ['index.ts', 'panel/panel.js', 'panel/i18n.js', 'panel/query.js', 'panel/searchdialog.js'].map(f => fs.readFileSync(path.join(__dirname, '../src', f), 'utf8')).join('\n');
 for (const m of code.matchAll(/\btr\('([^']+)'/g)) assert(m[1] in en, `tr('${m[1]}'): not in en.json`);
 for (const key of Object.keys(en)) {
 	const dynamic = key === 'conflicts.attachmentsFolder';

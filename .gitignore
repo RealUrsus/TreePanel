@@ -8,6 +8,7 @@ publish/
 scripts/
 .test-build/
 *.tgz
+PR.md
 TODO.md
 CLAUDE.md
 PUBLISHING.md

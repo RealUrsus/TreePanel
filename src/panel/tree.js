@@ -107,6 +107,18 @@
 		return { roots, rootNotes: orphanNotes, nodes };
 	}
 
+	// All notes of a tree, in the order it shows them.
+	function notesInOrder(tree) {
+		const out = [];
+		const add = node => {
+			for (const n of node.notes) out.push(n);
+			node.folders.forEach(add);
+		};
+		tree.roots.forEach(add);
+		for (const n of tree.rootNotes) out.push(n);
+		return out;
+	}
+
 	// ---- Archive ----
 	// The ids of the archived notebooks. `values`: { id: true | false }, the
 	// stored values: a notebook uses its own, without one it follows its parent,
@@ -155,14 +167,38 @@
 		return { main: side(false), archive: side(true) };
 	}
 
+	// The filter boxes' test for one title: contains the text, in any case.
+	function titleMatcher(query) {
+		const q = (query || '').trim().toLowerCase();
+		return q ? s => (s || '').toLowerCase().includes(q) : null;
+	}
+
+	// The notes the filter text matches, in the order given: by their own title or
+	// by the name of a notebook they are in, at any level (as in filterTree). All
+	// of them when the text is empty.
+	function filterNotes(notes, folders, query) {
+		const matches = titleMatcher(query);
+		if (!matches) return notes;
+		const byId = new Map(folders.map(f => [f.id, f]));
+		const known = new Map(); // folder id -> it or one above it matches
+		const inside = id => {
+			if (known.has(id)) return known.get(id);
+			const folder = byId.get(id);
+			if (!folder) return false;
+			known.set(id, false); // ends a loop of parents
+			const yes = matches(folder.title) || inside(folder.parent_id);
+			known.set(id, yes);
+			return yes;
+		};
+		return notes.filter(n => matches(n.title) || inside(n.parent_id));
+	}
+
 	// Returns a filtered copy of the tree for a search query, or the tree itself
 	// when the query is empty. A folder stays if its name matches (with all its
 	// contents) or if anything below it matches.
 	function filterTree(tree, query) {
-		const q = (query || '').trim().toLowerCase();
-		if (!q) return tree;
-
-		const matches = s => (s || '').toLowerCase().includes(q);
+		const matches = titleMatcher(query);
+		if (!matches) return tree;
 
 		const filterNode = (node, forceAll) => {
 			const all = forceAll || matches(node.folder.title);
@@ -180,9 +216,8 @@
 	}
 
 	// Ids of the folders that contain the given note, nearest first.
-	// `notes`: an array, or a Map by id (no search through every note).
-	function ancestorIds(tree, noteId, notes) {
-		const note = notes instanceof Map ? notes.get(noteId) : notes.find(n => n.id === noteId);
+	function ancestorIds(tree, noteId, noteById) {
+		const note = noteById.get(noteId);
 		const out = [];
 		let id = note && note.parent_id;
 		while (id && tree.nodes.has(id) && !out.includes(id)) {
@@ -284,6 +319,9 @@
 		return showCompleted ? notes : notes.filter(n => !(n.is_todo && n.todo_completed));
 	}
 
+	// Notes in the sort menu's order, for a saved search.
+	const sortNotes = (notes, sort) => notes.slice().sort(comparators(sort).noteCmp);
+
 	// ---- Tags view ----
 	// The tag list: [{ tag, notes }] sorted by title like Joplin's sidebar
 	// (case-insensitive, the locale's collation), each tag's notes in the sort
@@ -311,9 +349,8 @@
 
 	// "Filter tags…": the tags whose title contains the text (any case).
 	function filterTags(entries, query) {
-		const q = (query || '').trim().toLowerCase();
-		if (!q) return entries;
-		return entries.filter(e => (e.tag.title || '').toLowerCase().includes(q));
+		const matches = titleMatcher(query);
+		return matches ? entries.filter(e => matches(e.tag.title)) : entries;
 	}
 
 	// Combined search over the chosen tags (`ids`, in the order chosen; unknown
@@ -336,7 +373,7 @@
 		return { tags: chosen, groups: [{ tags: chosen, notes }], count: notes.length };
 	}
 
-	const api = { visibleNotes, buildTree, archivedIds, splitArchive, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, tagList, filterTags, combineTags };
+	const api = { visibleNotes, buildTree, notesInOrder, archivedIds, splitArchive, filterTree, filterNotes, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, sortNotes, tagList, filterTags, combineTags };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.TreePanelLogic = api;
 })(typeof self !== 'undefined' ? self : this);

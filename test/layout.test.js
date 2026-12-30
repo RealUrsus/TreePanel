@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { treeFirstChildren, isTreeFirst, findItem, toolbarWraps, TOOLBAR_WIDTH } = require('../.test-build/layout.js');
+const { treeFirstChildren, isTreeFirst, columnsShown, findItem, toolbarWraps, TOOLBAR_WIDTH } = require('../.test-build/layout.js');
 const P = 'plugin-view-x-treePanel';
 const keys = items => items.map(i => i.children ? keys(i.children) : i.key);
 const base = () => ({ key: 'root', children: [
@@ -19,6 +19,14 @@ assert.deepStrictEqual(children.map(c => c.visible), [true, false, false, true, 
 assert.strictEqual(isTreeFirst(layout, P), false);
 assert.strictEqual(isTreeFirst({ key: 'root', children }, P), true);
 assert.deepStrictEqual(treeFirstChildren({ key: 'root', children }, P), children, 'running it again changes nothing');
+
+// The View menu's Hide / Show item: Hide while either column is shown.
+assert.strictEqual(columnsShown(base()), true);
+assert.strictEqual(columnsShown({ key: 'root', children }), false);
+const oneShown = base();
+oneShown.children[0].visible = false;
+assert.strictEqual(columnsShown(oneShown), true, 'the note list alone');
+for (const unknown of [null, undefined, {}, { key: 'root', children: [{ key: 'editor' }] }]) assert.strictEqual(columnsShown(unknown), true);
 
 // Stacked columns: the panel leaves its container, a stacked note list is hidden.
 const stacked = { key: 'root', children: [

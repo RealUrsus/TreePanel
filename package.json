@@ -1,7 +1,7 @@
 {
   "name": "joplin-plugin-tree-panel",
-  "version": "2.0.2",
-  "description": "Obsidian-like file explorer: one tree replaces the sidebar and note list, giving your notes more room. Adds Favorites, Archive, Recent notes and full tag management.",
+  "version": "2.1.0",
+  "description": "Obsidian-like file explorer: one tree replaces the sidebar and note list, giving your notes more room. Adds Favorites, Archive, Recent notes, Saved searches and full Tag management",
   "author": "Real.Ursus",
   "license": "MIT",
   "homepage": "https://github.com/RealUrsus/TreePanel#readme",
@@ -32,7 +32,7 @@
   "scripts": {
     "dist": "webpack --env joplin-plugin-config=buildMain && webpack --env joplin-plugin-config=buildExtraScripts && webpack --env joplin-plugin-config=createArchive",
     "prepare": "npm run dist",
-    "test": "node test/tree.test.js && node test/i18n.test.js && tsc src/history.ts src/favorites.ts src/layout.ts src/store.ts src/notebooks.ts src/sharing.ts --outDir .test-build --module commonjs --target es2019 --skipLibCheck && node test/history.test.js && node test/favorites.test.js && node test/layout.test.js && node test/store.test.js && node test/notebooks.test.js && node test/sharing.test.js",
+    "test": "node test/tree.test.js && node test/i18n.test.js && node test/query.test.js && tsc src/history.ts src/favorites.ts src/layout.ts src/store.ts src/notebooks.ts src/sharing.ts src/searches.ts src/paging.ts src/delta.ts --outDir .test-build --module commonjs --target es2019 --skipLibCheck && node test/history.test.js && node test/favorites.test.js && node test/layout.test.js && node test/store.test.js && node test/notebooks.test.js && node test/sharing.test.js && node test/searches.test.js && node test/paging.test.js && node test/delta.test.js",
     "updateVersion": "webpack --env joplin-plugin-config=updateVersion"
   },
   "devDependencies": {

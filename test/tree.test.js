@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { archivedIds, splitArchive, visibleNotes, buildTree, filterTree, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, tagList, filterTags, combineTags } = require('../src/panel/tree.js');
+const { archivedIds, splitArchive, visibleNotes, buildTree, notesInOrder, filterTree, filterNotes, ancestorIds, normalizeDrag, canDrop, markdownLinks, recentNotes, tagList, filterTags, combineTags } = require('../src/panel/tree.js');
 
 const folders = [
 	{ id: 'b', title: 'Work', parent_id: '' },
@@ -31,9 +31,26 @@ const g = filterTree(t, 'projects');
 assert.strictEqual(g.roots[0].folders[0].folders[0].notes.length, 1, 'folder-name match keeps contents');
 assert.strictEqual(filterTree(t, 'zzz').roots.length, 0);
 
-assert.deepStrictEqual(ancestorIds(t, 'n3', notes), ['d', 'c', 'b'], 'ancestors nearest first');
-assert.deepStrictEqual(ancestorIds(t, 'n5', notes), []);
-assert.deepStrictEqual(ancestorIds(t, 'n3', new Map(notes.map(n => [n.id, n]))), ['d', 'c', 'b'], 'notes as a Map by id');
+// filterNotes: the search results the filter text keeps, the same notes as filterTree
+const kept = q => filterNotes(notes, folders, q).map(n => n.id);
+assert.strictEqual(filterNotes(notes, folders, '  '), notes, 'empty filter keeps all');
+assert.deepStrictEqual(kept('ROAD'), ['n3'], 'by note title, any case');
+assert.deepStrictEqual(kept('alpha'), ['n3'], 'by notebook name');
+assert.deepStrictEqual(kept('work'), ['n1', 'n2', 'n3'], 'by a notebook further up');
+assert.deepStrictEqual(kept('orphan'), ['n5'], 'note without a known notebook: by its title');
+assert.deepStrictEqual(kept('zzz'), []);
+assert.deepStrictEqual(filterNotes([notes[2], notes[0]], folders, 'work').map(n => n.id), ['n3', 'n1'], 'order kept');
+assert.deepStrictEqual(filterNotes([{ id: 'x', title: 'x', parent_id: 'p' }], [{ id: 'p', title: 'P', parent_id: 'q' }, { id: 'q', title: 'Q', parent_id: 'p' }], 'zzz'), [], 'loop of parents ends');
+for (const q of ['note', 'work', 'projects', 'o', 'a']) {
+	const ft = filterTree(t, q);
+	const ids = ft.rootNotes.map(n => n.id);
+	(function walk(nodes) { nodes.forEach(x => { ids.push(...x.notes.map(n => n.id)); walk(x.folders); }); })(ft.roots);
+	assert.deepStrictEqual(kept(q).sort(), ids.sort(), `same notes as the filtered tree: ${q}`);
+}
+
+const byId = new Map(notes.map(n => [n.id, n]));
+assert.deepStrictEqual(ancestorIds(t, 'n3', byId), ['d', 'c', 'b'], 'ancestors nearest first');
+assert.deepStrictEqual(ancestorIds(t, 'n5', byId), []);
 
 // sort modes
 const dated = [
@@ -89,7 +106,7 @@ assert.deepStrictEqual(buildTree(folders, dated, { field: 'updated', desc: true 
 
 // cycle safety
 const cyc = buildTree([{ id: 'x', title: 'x', parent_id: 'y' }, { id: 'y', title: 'y', parent_id: 'x' }], [{ id: 'q', title: 'q', parent_id: 'x' }]);
-assert.deepStrictEqual(ancestorIds(cyc, 'q', [{ id: 'q', parent_id: 'x' }]).length, 2);
+assert.deepStrictEqual(ancestorIds(cyc, 'q', new Map([['q', { id: 'q', parent_id: 'x' }]])).length, 2);
 
 // drag and drop
 const N = items => normalizeDrag(t, items, notes);
@@ -259,6 +276,20 @@ assert.deepStrictEqual(visibleNotes(null, false), []);
 	assert.strictEqual(archivedIds(fs, { gone: true }).size, 0);
 	assert.deepStrictEqual(Array.from(archivedIds([F('x', 'y'), F('y', 'x')], { y: true })).sort(), ['x', 'y']);
 	assert.strictEqual(archivedIds([F('x', 'y'), F('y', 'x')], {}).size, 0);
+}
+
+// notesInOrder: every note once, as shown; building from it gives the same tree
+{
+	const many = Array.from({ length: 60 }, (_x, i) => ({ id: 'm' + i, title: 'Note ' + (i * 7) % 10, parent_id: ['a', 'b', 'gone'][i % 3], user_updated_time: (i * 13) % 20, is_todo: i % 4 ? 0 : 1, todo_completed: i % 8 ? 0 : 1 }));
+	const nested = [{ id: 'a', title: 'A', parent_id: '' }, { id: 'b', title: 'B', parent_id: 'a' }];
+	for (const sort of [{ field: 'name' }, { field: 'name', desc: true, todosOnTop: true }, { field: 'updated', desc: true, folders: 'active-desc' }]) {
+		const built = buildTree(nested, many, sort);
+		const ordered = notesInOrder(built);
+		assert.deepStrictEqual(ordered.map(n => n.id).sort(), many.map(n => n.id).sort());
+		assert.deepStrictEqual(ordered.slice(0, 20), built.nodes.get('a').notes);
+		assert.deepStrictEqual(ordered.slice(40), built.rootNotes);
+		assert.deepStrictEqual(buildTree(nested, ordered, sort), built);
+	}
 }
 
 console.log('all tree tests passed');

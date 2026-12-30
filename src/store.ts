@@ -1,5 +1,6 @@
 // The plugin's own notes in its notebook `.Tree Panel` ("service notes"):
-// `mapping.json` (Favorites) and `notebooks.json` (what is stored per notebook).
+// `mapping.json` (Favorites), `notebooks.json` (what is stored per notebook) and
+// `searches.json` (saved searches).
 // This is the code they share: finding the note, reading it, changing it and
 // folding in conflict copies. Joplin is reached through `StoreIo`, so it can be
 // unit tested. Creating the notes is in index.ts (ensureStores).
@@ -28,7 +29,7 @@ export interface StoreSpec<T> {
 	merge(main: T, other: T, otherNewer: boolean): T;
 }
 
-export const byAge = (a: ServiceNote, b: ServiceNote) => a.created_time - b.created_time || a.id.localeCompare(b.id);
+const byAge = (a: ServiceNote, b: ServiceNote) => a.created_time - b.created_time || a.id.localeCompare(b.id);
 
 export class ServiceStore<T> {
 	public id = ''; // the note in use, or ''

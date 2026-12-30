@@ -12,7 +12,7 @@ export interface NotebookRecord { archived?: boolean; [field: string]: unknown; 
 export interface NotebooksData { format: number; notebooks: Record<string, NotebookRecord>; [field: string]: unknown; }
 export type FolderMap = Map<string, { parent_id: string }>;
 
-export const NOTEBOOKS_FORMAT = 1;
+const NOTEBOOKS_FORMAT = 1;
 
 const HEADER = 'This note is managed by the Tree Panel plugin: it stores what Tree Panel remembers about your notebooks, such as which ones are archived. Please do not edit or move it.';
 
@@ -68,7 +68,10 @@ function tidy(data: NotebooksData): NotebooksData {
 // The `archived` values, for the panel.
 export function archivedValues(data: NotebooksData | null): Record<string, boolean> {
 	const out: Record<string, boolean> = {};
-	if (data) for (const id of Object.keys(data.notebooks)) if (typeof data.notebooks[id].archived === 'boolean') out[id] = data.notebooks[id].archived;
+	if (data) for (const id of Object.keys(data.notebooks)) {
+		const { archived } = data.notebooks[id];
+		if (typeof archived === 'boolean') out[id] = archived;
+	}
 	return out;
 }
 
@@ -76,10 +79,13 @@ export function archivedValues(data: NotebooksData | null): Record<string, boole
 export function isArchived(data: NotebooksData | null, id: string, folders: FolderMap): boolean {
 	if (!data) return false;
 	const seen = new Set<string>();
-	for (let f = id; f && folders.has(f) && !seen.has(f); f = folders.get(f).parent_id || '') {
+	for (let f = id; f && !seen.has(f);) {
+		const folder = folders.get(f);
+		if (!folder) break;
 		seen.add(f);
 		const own = data.notebooks[f] && data.notebooks[f].archived;
 		if (typeof own === 'boolean') return own;
+		f = folder.parent_id || '';
 	}
 	return false;
 }
@@ -88,11 +94,13 @@ function below(id: string, folders: FolderMap): Set<string> {
 	const children = new Map<string, string[]>();
 	folders.forEach((f, child) => {
 		const parent = f.parent_id || '';
-		if (children.has(parent)) children.get(parent).push(child); else children.set(parent, [child]);
+		const siblings = children.get(parent);
+		if (siblings) siblings.push(child); else children.set(parent, [child]);
 	});
 	const out = new Set<string>();
 	const queue = [id];
-	while (queue.length) for (const c of children.get(queue.pop()) || []) if (c !== id && !out.has(c)) { out.add(c); queue.push(c); }
+	// A list that grows while it is walked.
+	for (const f of queue) for (const c of children.get(f) || []) if (c !== id && !out.has(c)) { out.add(c); queue.push(c); }
 	return out;
 }
 

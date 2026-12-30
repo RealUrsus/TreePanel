@@ -68,6 +68,13 @@ export function treeFirstChildren(layout: LayoutItem | null | undefined, panelKe
 	return [first, ...hide(without(layout.children, panelKey), REPLACED_COLUMNS)];
 }
 
+// Whether the sidebar or the note list is shown. A layout that can't be read or
+// doesn't name them counts as shown: that is Joplin's default.
+export function columnsShown(layout: LayoutItem | null | undefined): boolean {
+	const found = REPLACED_COLUMNS.map(key => findItem(layout, key)).filter(Boolean);
+	return !found.length || found.some(item => item?.visible !== false);
+}
+
 // Whether the layout already is what treeFirstChildren() asks for.
 export function isTreeFirst(layout: LayoutItem | null | undefined, panelKey: string): boolean {
 	const first = layout && layout.children && layout.children[0];
