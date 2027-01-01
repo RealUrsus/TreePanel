@@ -12,10 +12,13 @@
 
 export interface ServiceNote { id: string; title: string; parent_id: string; created_time: number; encryption_applied: number; is_conflict: number; deleted_time: number; }
 
+// What is read of a store's note.
+export interface StoredNote { body: string; encryption_applied: number; deleted_time: number; is_conflict: number; updated_time: number; user_updated_time: number; }
+
 export interface StoreIo {
 	notes: Map<string, ServiceNote>; // the notes in `.Tree Panel`, conflict copies included
 	folderId(): string; // the `.Tree Panel` in use, or ''
-	read(id: string): Promise<any | null>; // null: there is no such note; throws when the request fails
+	read(id: string): Promise<StoredNote | null>; // null: there is no such note; throws when the request fails
 	write(id: string, body: string): Promise<void>;
 	deleteForever(id: string): Promise<void>;
 }

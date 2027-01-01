@@ -37,7 +37,7 @@ export default class NoteHistory {
 	// by stale positions). If `exists` throws, nothing is changed.
 	public step(delta: number, exists: (id: string)=> Promise<boolean>): Promise<string | null> {
 		const run = this.stepping.then(() => this.stepNow(delta, exists));
-		this.stepping = run.catch((): null => null);
+		this.stepping = run.catch((): null => null); // the caller gets the error
 		return run;
 	}
 

@@ -8,7 +8,7 @@ export interface LayoutItem {
 	width?: number;
 	height?: number;
 	children?: LayoutItem[];
-	[prop: string]: any;
+	[prop: string]: unknown;
 }
 
 // Joplin's columns the tree replaces.

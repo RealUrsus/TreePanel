@@ -2,6 +2,8 @@
 // unit tested). A favorite is a target's Joplin id and its type: like a
 // symlink, it shows whatever the note or notebook currently is.
 
+import { noteBody, parseNoteBody } from './notebody';
+
 export type FavoriteType = 'note' | 'folder';
 export interface Favorite { id: string; type: FavoriteType; }
 
@@ -14,25 +16,15 @@ const isType = (t: unknown): t is FavoriteType => t === 'note' || t === 'folder'
 
 // The note body for a list: a short line saying what the note is, then the JSON.
 export function mappingBody(list: Favorite[]): string {
-	const json = JSON.stringify({ format: MAPPING_FORMAT, favorites: list.map(f => ({ id: f.id, type: f.type })) }, null, 2);
-	return `${HEADER}\n\n\`\`\`json\n${json}\n\`\`\`\n`;
+	return noteBody(HEADER, { format: MAPPING_FORMAT, favorites: list.map(f => ({ id: f.id, type: f.type })) });
 }
 
 // The list in a note body, or null when it can't be read: no JSON, invalid
 // JSON, another format, or any entry that is not a valid favorite. Callers
 // must never write over a body that gives null (it may be newer, or edited).
 export function parseMapping(body: unknown): Favorite[] | null {
-	if (typeof body !== 'string') return null;
-	const start = body.indexOf('{');
-	const end = body.lastIndexOf('}');
-	if (start < 0 || end < start) return null;
-	let data: any;
-	try {
-		data = JSON.parse(body.slice(start, end + 1));
-	} catch (_e) {
-		return null;
-	}
-	if (!data || typeof data !== 'object' || data.format !== MAPPING_FORMAT || !Array.isArray(data.favorites)) return null;
+	const data = parseNoteBody(body, MAPPING_FORMAT);
+	if (!data || !Array.isArray(data.favorites)) return null;
 	const out: Favorite[] = [];
 	const seen = new Set<string>();
 	for (const f of data.favorites) {

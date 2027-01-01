@@ -32,19 +32,19 @@
   "scripts": {
     "dist": "webpack --env joplin-plugin-config=buildMain && webpack --env joplin-plugin-config=buildExtraScripts && webpack --env joplin-plugin-config=createArchive",
     "prepare": "npm run dist",
-    "test": "node test/tree.test.js && node test/i18n.test.js && node test/query.test.js && tsc src/history.ts src/favorites.ts src/layout.ts src/store.ts src/notebooks.ts src/sharing.ts src/searches.ts src/paging.ts src/delta.ts --outDir .test-build --module commonjs --target es2019 --skipLibCheck && node test/history.test.js && node test/favorites.test.js && node test/layout.test.js && node test/store.test.js && node test/notebooks.test.js && node test/sharing.test.js && node test/searches.test.js && node test/paging.test.js && node test/delta.test.js",
+    "test": "node test/tree.test.js && node test/i18n.test.js && node test/query.test.js && node test/tagsbox.test.js && tsc src/history.ts src/favorites.ts src/layout.ts src/store.ts src/notebooks.ts src/sharing.ts src/searches.ts src/paging.ts src/delta.ts src/errors.ts src/folders.ts src/notebody.ts src/look.ts --strict --outDir .test-build --module commonjs --target es2019 --skipLibCheck && node test/history.test.js && node test/favorites.test.js && node test/layout.test.js && node test/store.test.js && node test/notebooks.test.js && node test/sharing.test.js && node test/searches.test.js && node test/paging.test.js && node test/delta.test.js && node test/errors.test.js && node test/folders.test.js && node test/notebody.test.js && node test/look.test.js",
     "updateVersion": "webpack --env joplin-plugin-config=updateVersion"
   },
   "devDependencies": {
     "@types/node": "^18.7.13",
     "chalk": "^4.1.0",
-    "copy-webpack-plugin": "^11.0.0",
-    "fs-extra": "^10.1.0",
+    "copy-webpack-plugin": "^14.0.0",
+    "fs-extra": "^11.4.1",
     "glob": "^8.0.3",
-    "tar": "^6.1.11",
+    "tar": "^7.5.24",
     "ts-loader": "^9.3.1",
-    "typescript": "^4.8.2",
+    "typescript": "^5.9.3",
     "webpack": "^5.74.0",
-    "webpack-cli": "^4.10.0"
+    "webpack-cli": "^7.3.4"
   }
 }

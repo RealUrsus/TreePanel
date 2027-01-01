@@ -4,6 +4,8 @@
 // `format` goes up only for incompatible changes. How a search is run is in
 // panel/query.js.
 
+import { isObject, noteBody, parseNoteBody } from './notebody';
+
 export type SearchMode = 'all' | 'any';
 export type SearchType = 'note' | 'todo' | 'both';
 // `alias`: the name shown, '' = the query itself. `query`: as typed, without `any:`.
@@ -15,7 +17,6 @@ const MAX_TEXT = 2000;
 
 const HEADER = 'This note is managed by the Tree Panel plugin: it stores your saved searches, which follow you to your other devices. Please do not edit or move it.';
 
-const isObject = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
 const isId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-zA-Z]{8,64}$/.test(id);
 const isMode = (m: unknown): m is SearchMode => m === 'all' || m === 'any';
 const isType = (t: unknown): t is SearchType => t === 'note' || t === 'todo' || t === 'both';
@@ -24,23 +25,14 @@ const isSearch = (s: unknown): s is SavedSearch => isObject(s) && isId(s.id) && 
 export const emptySearches = (): SearchesData => ({ format: SEARCHES_FORMAT, searches: [] });
 
 export function searchesBody(data: SearchesData): string {
-	return `${HEADER}\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\`\n`;
+	return noteBody(HEADER, data);
 }
 
 // The data in a note body, or null when it can't be read. Callers must never
 // write over a body that gives null (it may be newer, or edited).
 export function parseSearches(body: unknown): SearchesData | null {
-	if (typeof body !== 'string') return null;
-	const start = body.indexOf('{');
-	const end = body.lastIndexOf('}');
-	if (start < 0 || end < start) return null;
-	let data: any;
-	try {
-		data = JSON.parse(body.slice(start, end + 1));
-	} catch (_e) {
-		return null;
-	}
-	if (!isObject(data) || data.format !== SEARCHES_FORMAT || !Array.isArray(data.searches) || !data.searches.every(isSearch)) return null;
+	const data = parseNoteBody(body, SEARCHES_FORMAT);
+	if (!data || !Array.isArray(data.searches) || !data.searches.every(isSearch)) return null;
 	const seen = new Set<string>();
 	return { ...data, searches: data.searches.filter((s: SavedSearch) => !seen.has(s.id) && !!seen.add(s.id)) } as SearchesData;
 }
@@ -51,8 +43,8 @@ export function sameSearches(a: SearchesData | null, b: SearchesData | null): bo
 
 // A search from what the dialog sent, or null when it is not valid. The query
 // itself is checked with panel/query.js. An alias that repeats the query is not stored.
-export function toSearch(id: string, raw: any): SavedSearch | null {
-	if (!raw) return null;
+export function toSearch(id: string, raw: unknown): SavedSearch | null {
+	if (!isObject(raw)) return null;
 	const query = String(raw.query || '').trim().slice(0, MAX_TEXT);
 	const alias = String(raw.alias || '').trim().slice(0, 250);
 	const search = { id, alias: alias === query ? '' : alias, query, queryMode: raw.queryMode, type: raw.type };

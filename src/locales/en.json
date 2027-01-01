@@ -310,6 +310,11 @@
 	"dialog.reset": "Reset Tree Panel?\n\nAll its options, open notebooks and note history go back to how they were when it was installed. Your Favorites, Archive list and saved searches are removed: the notebook \".Tree Panel\" is deleted permanently, also on your other synchronised devices. This cannot be undone. Archived notebooks return to the tree.\n\nYour own notes and notebooks are not changed, and Joplin's sidebar and note list stay as they are now.",
 	"dialog.layoutManual": "Tree Panel could not be moved to the left automatically.\n\nOK hides the sidebar and the note list and opens Joplin's layout editor. Click the left arrow on Tree Panel until it is the first column (this can take several clicks), then press Escape. You only need to do this once.",
 	"dialog.setup": "Use the file tree instead of the sidebar and note list?\n\nThe tree shows notebooks and notes together, so both columns can go and the editor gets their space.\n\nOK moves the tree to the far left and hides the sidebar and the note list.\n\nYou can do this later, or undo it, in the View menu: \"{replace}\" and \"{restore}\".",
+	"error.renameFailed": "Rename: {error}",
+	"error.move": {
+		"one": "Move: {n} item could not be moved.",
+		"other": "Move: {n} items could not be moved."
+	},
 	"error.trash": {
 		"one": "Delete: {n} item could not be moved to the trash.",
 		"other": "Delete: {n} items could not be moved to the trash."

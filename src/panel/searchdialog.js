@@ -119,7 +119,7 @@
 					document.getElementById('sd-' + name).appendChild(option);
 				}
 			}
-		}).catch(() => {});
+		}).catch(e => console.warn('tree-panel: could not read the tags and notebooks to offer', e));
 
 		let queryBox = null; // the box with the whole string, on both tabs
 		function setQuery(query, show) {
@@ -228,7 +228,7 @@
 			}).catch(e => failed(String((e && e.message) || e)));
 		}
 
-		function cancel() { webviewApi.postMessage({ name: 'cancel' }).catch(() => {}); }
+		function cancel() { webviewApi.postMessage({ name: 'cancel' }).catch(e => console.warn('tree-panel: could not close the dialog', e)); }
 
 		type.addEventListener('change', () => { typeChosen = true; draft.type = type.value; refresh(); });
 		// Enter saves from any box. Escape cancels: Joplin does that only for a

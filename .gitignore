@@ -3,6 +3,7 @@
 joplin-dev/
 node_modules/
 dist/
+docs/
 build/
 publish/
 scripts/

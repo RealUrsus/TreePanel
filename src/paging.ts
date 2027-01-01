@@ -10,14 +10,14 @@
 // end. (By the default, updated_time, an item saved while the pages are read
 // moves to the end, and another one slips over a page boundary and is missed.)
 
-export interface Page { items: any[]; has_more: boolean; }
-export type GetPage = (page: number, orderBy: string)=> Promise<Page>;
+export interface Page<T> { items: T[]; has_more: boolean; }
+export type GetPage<T> = (page: number, orderBy: string)=> Promise<Page<T>>;
 
 // Asked for together, so that the way to Joplin and back is not waited for once
 // per page. Past the end a page is empty.
 const PAGES_AT_ONCE = 4;
 
-async function readPages(get: GetPage, orderBy: string, atOnce: number): Promise<any[]> {
+async function readPages<T>(get: GetPage<T>, orderBy: string, atOnce: number): Promise<T[]> {
 	const first = await get(1, orderBy);
 	const out = first.items.slice();
 	let more = first.has_more;
@@ -31,7 +31,7 @@ async function readPages(get: GetPage, orderBy: string, atOnce: number): Promise
 
 // A table of Joplin's (notes, folders, tags). `rowid` is SQLite's own and not in
 // Joplin's documentation: should it be refused one day, `id` works too.
-export async function readTable(get: GetPage): Promise<any[]> {
+export async function readTable<T>(get: GetPage<T>): Promise<T[]> {
 	try {
 		return await readPages(get, 'rowid', PAGES_AT_ONCE);
 	} catch (_e) {
@@ -41,7 +41,7 @@ export async function readTable(get: GetPage): Promise<any[]> {
 
 // What belongs to one item (a tag's notes, a note's tags). Joplin collects all
 // of it again for every page, so no page is asked for that may not be there.
-export const readLinked = (get: GetPage): Promise<any[]> => readPages(get, 'id', 1);
+export const readLinked = <T>(get: GetPage<T>): Promise<T[]> => readPages(get, 'id', 1);
 
 // Runs `fn` for every item, a few at a time. Stops at the first failure.
 export async function forEachLimited<T>(items: T[], limit: number, fn: (item: T)=> Promise<void>): Promise<void> {

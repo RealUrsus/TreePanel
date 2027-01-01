@@ -5,6 +5,7 @@
 // joplin.commands.execute() does not check, its sidebar (icons) and
 // itemIsReadOnlySync() (read-only).
 // Pure logic, unit tested in test/sharing.test.js.
+import { withDescendants } from './folders';
 import { versionAtLeast } from './version';
 
 // Joplin Server, Joplin Cloud, Joplin Server Business (SAML): the only
@@ -48,14 +49,20 @@ export interface SharingView {
 	readOnly: string[]; // notebooks whose contents the user can't change
 }
 
+// The part of Joplin's share state used here. Not ours, so nothing in it is taken for granted.
+interface ShareCache {
+	shares?: { id?: unknown; folder_id?: unknown; type?: unknown; user?: { id?: unknown } }[];
+	shareInvitations?: { can_write?: unknown; share?: { id?: unknown } }[];
+}
+
 // The share cache also holds e-mail addresses and encryption keys: only the
 // ids are taken from it, and nothing else may be kept, logged or sent on.
 function readCache(shareCache: unknown, userId: string) {
 	const out = { owners: {} as Record<string, string>, published: [] as string[], readOnlyShares: [] as string[] };
-	let cache: any;
+	let cache: ShareCache | null;
 	try { cache = JSON.parse(String(shareCache || '{}')); } catch (_e) { return out; }
-	const listOf = (x: any): any[] => (Array.isArray(x) ? x.filter(Boolean) : []);
-	const isId = (x: any) => typeof x === 'string' && !!x;
+	const listOf = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x.filter(Boolean) : []);
+	const isId = (x: unknown): x is string => typeof x === 'string' && !!x;
 	const mine = new Set<string>();
 	for (const s of listOf(cache?.shares)) {
 		if (isId(s.id) && userId && s.user?.id === userId) mine.add(s.id);
@@ -88,16 +95,6 @@ export function readSharing(input: SharingInput): Sharing | null {
 // but the data API would.
 export const isShareRoot = (f: { parent_id: string; share_id: string }) => !!f.share_id && !f.parent_id;
 
-// The notebooks in `ids` and all those below them.
-function withDescendants(folders: SharedFolder[], ids: Set<string>): string[] {
-	const out = new Set(folders.filter(f => ids.has(f.id)).map(f => f.id));
-	for (let grew = true; grew;) {
-		grew = false;
-		for (const f of folders) if (!out.has(f.id) && out.has(f.parent_id)) { out.add(f.id); grew = true; }
-	}
-	return Array.from(out);
-}
-
 // `share_id` is set on a shared notebook and on everything below it; only the
 // top-level one is the share itself. Its owner can share and publish it, others
 // can leave it. Notebooks inside a share get none of the three.
@@ -120,6 +117,6 @@ export function sharingView(sharing: Sharing | null, folders: SharedFolder[]): S
 		view.blocked.push(f.id);
 		if (known) view.leave.push(f.id);
 	}
-	if (published.size) view.published = withDescendants(folders, published);
+	if (published.size) view.published = withDescendants(folders, folders.filter(f => published.has(f.id)).map(f => f.id));
 	return view;
 }

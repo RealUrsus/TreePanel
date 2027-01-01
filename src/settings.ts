@@ -1,0 +1,292 @@
+// Tree Panel's settings as Joplin shows them.
+import { SettingItem, SettingItemType } from 'api/types';
+import { SettingKey } from './types';
+
+// In pixels. The panel keeps to the same limits when it zooms (panel.js, "wheel").
+export function clampFontSize(value: unknown): number {
+	const n = Number(value);
+	return Number.isFinite(n) ? Math.min(28, Math.max(9, Math.round(n))) : 13;
+}
+
+// Every setting, in the order Joplin shows them. `tr`: the texts, in Joplin's language.
+export const settingItems = (tr: (key: string)=> string): Record<SettingKey, SettingItem> => ({
+	// Joplin lists a section's settings in this order and has no headings inside
+	// a section: keep each group together.
+	// Look
+	theme: {
+		section: 'treePanel',
+		value: 'treePanel',
+		type: SettingItemType.String,
+		isEnum: true,
+		public: true,
+		label: tr('settings.theme'),
+		description: tr('settings.themeHelp'),
+		options: {
+			treePanel: 'Tree Panel',
+			light: tr('settings.themeLight'),
+			dark: tr('settings.themeDark'),
+			oledDark: tr('settings.themeOledDark'),
+			solarizedLight: tr('settings.themeSolarizedLight'),
+			solarizedDark: tr('settings.themeSolarizedDark'),
+			dracula: 'Dracula',
+			nord: 'Nord',
+			aritimDark: tr('settings.themeAritimDark'),
+		},
+	},
+	textColor: {
+		section: 'treePanel',
+		value: '',
+		type: SettingItemType.String,
+		public: true,
+		label: tr('settings.textColor'),
+		description: tr('settings.textColorHelp'),
+	},
+	backgroundColor: {
+		section: 'treePanel',
+		value: '',
+		type: SettingItemType.String,
+		public: true,
+		label: tr('settings.backgroundColor'),
+		description: tr('settings.backgroundColorHelp'),
+	},
+	fontFamily: {
+		section: 'treePanel',
+		value: '',
+		type: SettingItemType.String,
+		isEnum: true,
+		public: true,
+		label: tr('settings.font'),
+		description: tr('settings.fontHelp'),
+		options: {
+			'': tr('settings.fontDefault'),
+			system: tr('settings.fontSystem'),
+			sans: tr('settings.fontSans'),
+			serif: tr('settings.fontSerif'),
+			mono: tr('settings.fontMono'),
+			inter: 'Inter',
+			segoe: 'Segoe UI',
+			verdana: 'Verdana',
+			cascadia: 'Cascadia Code',
+			jetbrains: 'JetBrains Mono',
+		},
+	},
+	customFontFamily: {
+		section: 'treePanel',
+		value: '',
+		type: SettingItemType.String,
+		public: true,
+		label: tr('settings.customFont'),
+		description: tr('settings.customFontHelp'),
+	},
+	fontSize: {
+		section: 'treePanel',
+		value: 13,
+		type: SettingItemType.Int,
+		public: true,
+		label: tr('settings.fontSize'),
+		description: tr('settings.fontSizeHelp'),
+		minimum: 9,
+		maximum: 28,
+		step: 1,
+	},
+	// Notebooks and notes in the tree
+	showNotebookIcons: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.icons'),
+		description: tr('settings.iconsHelp'),
+	},
+	showNoteCounts: {
+		section: 'treePanel',
+		value: false,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.counts'),
+		description: tr('settings.countsHelp'),
+	},
+	showCompletedTodos: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('todos.showCompleted'),
+		description: tr('settings.showCompletedHelp'),
+	},
+	uncompletedTodosOnTop: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('todos.onTop'),
+		description: tr('settings.onTopHelp'),
+	},
+	// Sections of the tree, from top to bottom
+	showFavorites: {
+		section: 'treePanel',
+		value: false,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.favorites'),
+		description: tr('settings.favoritesHelp'),
+	},
+	showRecent: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.recent'),
+		description: tr('settings.recentHelp'),
+	},
+	recentCount: {
+		section: 'treePanel',
+		value: 25,
+		type: SettingItemType.Int,
+		isEnum: true,
+		public: true,
+		label: tr('settings.recentCount'),
+		description: tr('settings.recentCountHelp'),
+		options: { 10: '10', 25: '25', 50: '50', 100: '100', [-1]: tr('settings.recentCountAll') },
+	},
+	showSearches: {
+		section: 'treePanel',
+		value: false,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.searches'),
+		description: tr('settings.searchesHelp'),
+	},
+	showArchive: {
+		section: 'treePanel',
+		value: false,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.archive'),
+		description: tr('settings.archiveHelp'),
+	},
+	showTrash: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.trash'),
+		description: tr('settings.trashHelp'),
+	},
+	// Toolbar and boxes above the tree
+	showTags: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.tags'),
+		description: tr('settings.tagsHelp'),
+	},
+	showSyncButton: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.syncButton'),
+		description: tr('settings.syncButtonHelp'),
+	},
+	showFilter: {
+		section: 'treePanel',
+		value: true,
+		type: SettingItemType.Bool,
+		public: true,
+		label: tr('settings.filter'),
+		description: tr('settings.filterHelp'),
+	},
+	searchScope: {
+		section: 'treePanel',
+		value: 'all',
+		type: SettingItemType.String,
+		isEnum: true,
+		public: true,
+		label: tr('settings.searchScope'),
+		description: tr('settings.searchScopeHelp'),
+		options: {
+			all: tr('settings.searchScopeAll'),
+			filter: tr('settings.searchScopeFilter'),
+		},
+	},
+	// Under "Show Advanced Settings". Plugins can't have a button in the options
+	// (Joplin gives theirs no click), so it is a check box that never stays ticked.
+	resetPlugin: {
+		section: 'treePanel',
+		value: false,
+		type: SettingItemType.Bool,
+		public: true,
+		advanced: true,
+		label: tr('settings.reset'),
+		description: tr('settings.resetHelp'),
+	},
+	// Hidden: what the plugin remembers
+	syncState: {
+		value: '{}',
+		type: SettingItemType.String,
+		public: false,
+		label: 'Synchronisation button state',
+	},
+	setupDone: {
+		value: false,
+		type: SettingItemType.Bool,
+		public: false,
+		label: 'Sidebar replacement offered',
+	},
+	history: {
+		value: '{}',
+		type: SettingItemType.String,
+		public: false,
+		label: 'Note history',
+	},
+	sortMode: {
+		value: 'name-asc',
+		type: SettingItemType.String,
+		public: false,
+		label: 'Tree sort order',
+	},
+	folderSortMode: {
+		value: 'name-asc',
+		type: SettingItemType.String,
+		public: false,
+		label: 'Notebook sort order',
+	},
+	viewMode: {
+		value: 'notebooks',
+		type: SettingItemType.String,
+		public: false,
+		label: 'Panel view (notebooks or tags)',
+	},
+	showEmptyTags: {
+		value: true,
+		type: SettingItemType.Bool,
+		public: false,
+		label: 'Show empty tags',
+	},
+	expandedFolders: {
+		value: '[]',
+		type: SettingItemType.String,
+		public: false,
+		label: 'Expanded folders',
+	},
+	recentOpened: {
+		value: false,
+		type: SettingItemType.Bool,
+		public: false,
+		label: 'Recent node opened once',
+	},
+	favoritesOpened: {
+		value: false,
+		type: SettingItemType.Bool,
+		public: false,
+		label: 'Favorites node opened once',
+	},
+	searchesOpened: {
+		value: false,
+		type: SettingItemType.Bool,
+		public: false,
+		label: 'Searches node opened once',
+	},
+});

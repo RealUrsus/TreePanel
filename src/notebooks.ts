@@ -8,6 +8,9 @@
 // follows its parent; at the top level it is live. Nothing else is stored (no
 // dates, paths or earlier states), and Joplin always decides the parent.
 
+import { withDescendants } from './folders';
+import { isObject, noteBody, parseNoteBody } from './notebody';
+
 export interface NotebookRecord { archived?: boolean; [field: string]: unknown; }
 export interface NotebooksData { format: number; notebooks: Record<string, NotebookRecord>; [field: string]: unknown; }
 export type FolderMap = Map<string, { parent_id: string }>;
@@ -16,36 +19,26 @@ const NOTEBOOKS_FORMAT = 1;
 
 const HEADER = 'This note is managed by the Tree Panel plugin: it stores what Tree Panel remembers about your notebooks, such as which ones are archived. Please do not edit or move it.';
 
-const isObject = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
 // '' is the top level.
 const isKey = (id: string) => id === '' || /^[0-9a-zA-Z]{32}$/.test(id);
 
 export const emptyNotebooks = (): NotebooksData => ({ format: NOTEBOOKS_FORMAT, notebooks: {} });
 
 export function notebooksBody(data: NotebooksData): string {
-	return `${HEADER}\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\`\n`;
+	return noteBody(HEADER, data);
 }
 
 // The data in a note body, or null when it can't be read. Callers must never
 // write over a body that gives null (it may be newer, or edited).
 export function parseNotebooks(body: unknown): NotebooksData | null {
-	if (typeof body !== 'string') return null;
-	const start = body.indexOf('{');
-	const end = body.lastIndexOf('}');
-	if (start < 0 || end < start) return null;
-	let data: any;
-	try {
-		data = JSON.parse(body.slice(start, end + 1));
-	} catch (_e) {
-		return null;
-	}
-	if (!isObject(data) || data.format !== NOTEBOOKS_FORMAT || !isObject(data.notebooks)) return null;
+	const data = parseNoteBody(body, NOTEBOOKS_FORMAT);
+	if (!data || !isObject(data.notebooks)) return null;
 	for (const id of Object.keys(data.notebooks)) {
 		const record = data.notebooks[id];
 		if (!isKey(id) || !isObject(record)) return null;
 		if ('archived' in record && typeof record.archived !== 'boolean') return null;
 	}
-	return data as NotebooksData;
+	return data as unknown as NotebooksData;
 }
 
 export function sameNotebooks(a: NotebooksData | null, b: NotebooksData | null): boolean {
@@ -90,29 +83,15 @@ export function isArchived(data: NotebooksData | null, id: string, folders: Fold
 	return false;
 }
 
-function below(id: string, folders: FolderMap): Set<string> {
-	const children = new Map<string, string[]>();
-	folders.forEach((f, child) => {
-		const parent = f.parent_id || '';
-		const siblings = children.get(parent);
-		if (siblings) siblings.push(child); else children.set(parent, [child]);
-	});
-	const out = new Set<string>();
-	const queue = [id];
-	// A list that grows while it is walked.
-	for (const f of queue) for (const c of children.get(f) || []) if (c !== id && !out.has(c)) { out.add(c); queue.push(c); }
-	return out;
-}
-
 // Archives (`value` true) or recovers (false) notebooks, each with everything
-// in it: the values below it are removed, so nothing is remembered, and its own
-// is stored only when following its parent doesn't already give that state.
+// in it: its value and those below it are removed, so nothing is remembered, and
+// one is stored only when following its parent doesn't already give that state.
 export function setArchived(data: NotebooksData, ids: string[], value: boolean, folders: FolderMap): NotebooksData {
 	const out = copyOf(data);
+	const list = Array.from(folders, ([id, f]) => ({ id, parent_id: f.parent_id || '' }));
 	for (const id of ids) {
 		if (!folders.has(id)) continue;
-		below(id, folders).forEach(c => { if (out.notebooks[c]) delete out.notebooks[c].archived; });
-		if (out.notebooks[id]) delete out.notebooks[id].archived;
+		withDescendants(list, [id]).forEach(c => { if (out.notebooks[c]) delete out.notebooks[c].archived; });
 		if (isArchived(out, id, folders) !== value) out.notebooks[id] = { ...out.notebooks[id], archived: value };
 	}
 	return tidy(out);

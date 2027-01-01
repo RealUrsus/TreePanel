@@ -313,6 +313,11 @@
 	"dialog.reset": "¿Restablecer Tree Panel?\n\nTodas sus opciones, las libretas abiertas y el historial de notas vuelven a estar como al instalarlo. Se quitan tus Favoritos, la lista de libretas archivadas y las búsquedas guardadas: la libreta \".Tree Panel\" se elimina permanentemente, también en tus otros dispositivos sincronizados. Esta acción no se puede deshacer. Las libretas archivadas vuelven al árbol.\n\nTus notas y libretas no cambian, y la barra lateral y la lista de notas de Joplin se quedan como están ahora.",
 	"dialog.layoutManual": "No se pudo mover Tree Panel a la izquierda automáticamente.\n\nOK oculta la barra lateral y la lista de notas y abre el editor de diseño de Joplin. Haz clic en la flecha izquierda de Tree Panel hasta que sea la primera columna (puede requerir varios clics) y pulsa Escape. Solo tienes que hacerlo una vez.",
 	"dialog.setup": "¿Usar el árbol de archivos en lugar de la barra lateral y la lista de notas?\n\nEl árbol muestra juntas las libretas y las notas, así que ambas columnas sobran y el editor gana su espacio.\n\nOK mueve el árbol al extremo izquierdo y oculta la barra lateral y la lista de notas.\n\nPuedes hacerlo más tarde, o deshacerlo, en el menú Ver: \"{replace}\" y \"{restore}\".",
+	"error.renameFailed": "Renombrar: {error}",
+	"error.move": {
+		"one": "Mover: no se pudo mover {n} elemento.",
+		"other": "Mover: no se pudieron mover {n} elementos."
+	},
 	"error.trash": {
 		"one": "Borrar: no se pudo mover {n} elemento a la papelera.",
 		"other": "Borrar: no se pudieron mover {n} elementos a la papelera."
